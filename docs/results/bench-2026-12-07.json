@@ -1,0 +1,1 @@
+{"node":"v22.23.5","platform":"linux","results":[{"tool":"search_products","calls":300,"concurrency":10,"errors":0,"p50_ms":17.5,"p95_ms":31.8,"p99_ms":38.8,"throughput_rps":524},{"tool":"get_product","calls":300,"concurrency":10,"errors":0,"p50_ms":10.5,"p95_ms":16.8,"p99_ms":20.9,"throughput_rps":914}]}

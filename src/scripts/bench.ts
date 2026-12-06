@@ -1,0 +1,64 @@
+/**
+ * Latency benchmark over real MCP calls (HTTP + JSON-RPC + Postgres).
+ * Usage: npm start (in another terminal), then npm run bench
+ */
+import { connect } from './mcp-client.js';
+
+const N = Number(process.env.BENCH_N ?? 300);
+const CONCURRENCY = Number(process.env.BENCH_CONCURRENCY ?? 10);
+
+const queries = [
+  { query: 'diamond ring', max_price: 1500 },
+  { category: 'necklace', sort: 'price_asc' },
+  { query: 'gold hoop earrings' },
+  { query: 'anniversary present for my wife, maybe a sapphire' },
+  { metal: 'platinum', min_price: 500, max_price: 3000 },
+];
+
+function pct(sorted: number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))];
+}
+
+async function run(tool: string, argsFor: (i: number) => Record<string, unknown>) {
+  const clients = await Promise.all(Array.from({ length: CONCURRENCY }, () => connect()));
+  const times: number[] = [];
+  let errors = 0;
+  let next = 0;
+  const started = performance.now();
+  await Promise.all(
+    clients.map(async (client) => {
+      while (next < N) {
+        const i = next++;
+        const t0 = performance.now();
+        const res = await client.callTool({ name: tool, arguments: argsFor(i) });
+        times.push(performance.now() - t0);
+        if (res.isError) errors++;
+      }
+    }),
+  );
+  const wall = (performance.now() - started) / 1000;
+  await Promise.all(clients.map((c) => c.close()));
+  times.sort((a, b) => a - b);
+  return {
+    tool,
+    calls: times.length,
+    concurrency: CONCURRENCY,
+    errors,
+    p50_ms: +pct(times, 50).toFixed(1),
+    p95_ms: +pct(times, 95).toFixed(1),
+    p99_ms: +pct(times, 99).toFixed(1),
+    throughput_rps: +(times.length / wall).toFixed(0),
+  };
+}
+
+// warm up connections and Postgres caches
+const warm = await connect();
+for (const q of queries) await warm.callTool({ name: 'search_products', arguments: q });
+await warm.close();
+
+const results = [
+  await run('search_products', (i) => queries[i % queries.length]),
+  await run('get_product', (i) => ({ sku: `JW-RIN-${String((i % 20) * 6 + 1).padStart(4, '0')}` })),
+];
+console.table(results);
+console.log(JSON.stringify({ node: process.version, platform: process.platform, results }));
