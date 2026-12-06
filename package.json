@@ -1,0 +1,57 @@
+{
+  "name": "commerce-mcp",
+  "version": "0.1.0",
+  "description": "MCP server that lets AI agents search, compare and buy from custom (non-Shopify) stores, with human approval on checkout.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "dev": "node --watch --import @swc-node/register/esm-register src/main.ts",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:cov": "vitest run --coverage",
+    "db:migrate": "node dist/database/migrate.js",
+    "db:seed": "node dist/database/seed.js",
+    "demo": "node dist/scripts/demo-client.js",
+    "bench": "node dist/scripts/bench.js",
+    "eval": "node dist/scripts/eval-search.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@nestjs/common": "^12.6.3",
+    "@nestjs/config": "^12.1.1",
+    "@nestjs/core": "^12.6.3",
+    "@nestjs/platform-fastify": "^12.6.3",
+    "@nestjs/typeorm": "^12.0.3",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "typeorm": "^1.1.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@nestjs/testing": "^12.6.3",
+    "@swc-node/register": "^1.12.1",
+    "@swc/core": "^1.16.30",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.16.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "puppeteer-core": "^26.0.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "unplugin-swc": "^2.0.0",
+    "vitest": "^5.1.2"
+  }
+}
