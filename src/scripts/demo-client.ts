@@ -51,14 +51,55 @@ console.log(`  ${d.description}`);
 console.log(`  Stock: ${d.stock_qty} ${c.dim}(${ms2} ms)${c.reset}`);
 await sleep(pause);
 
-console.log(`\n${c.cyan}> get_product${c.reset} {"sku":"JW-XXX-9999"}`);
-const missing = await client.callTool({ name: 'get_product', arguments: { sku: 'JW-XXX-9999' } });
+// --- Cart: create, add (with a retry that must not double-add), view ---
+const show = (res: Awaited<ReturnType<typeof client.callTool>>) =>
+  res.structuredContent as {
+    cart_id: string;
+    item_count: number;
+    subtotal: { display: string };
+    idempotent_replay: boolean;
+  };
+
+console.log(`\n${c.yellow}User:${c.reset} "Great, add two of them to my cart"`);
+await sleep(pause);
+console.log(`${c.cyan}> create_cart${c.reset} {}`);
+const cart = show(await client.callTool({ name: 'create_cart', arguments: {} }));
+console.log(`  cart_id=${cart.cart_id.slice(0, 8)}... ${c.dim}(empty, expires in 24h)${c.reset}`);
+await sleep(pause);
+
+const addArgs = {
+  cart_id: cart.cart_id,
+  sku: pick.sku,
+  quantity: 2,
+  idempotency_key: `demo-${Date.now()}`,
+};
 console.log(
-  `  isError=${missing.isError} ${c.dim}${(missing.content as Array<{ text: string }>)[0].text}${c.reset}`,
+  `${c.cyan}> add_to_cart${c.reset} {"sku":"${pick.sku}","quantity":2,"idempotency_key":"demo-..."}`,
+);
+const added = show(await client.callTool({ name: 'add_to_cart', arguments: addArgs }));
+console.log(`  ${added.item_count} items, subtotal ${c.green}${added.subtotal.display}${c.reset}`);
+await sleep(pause);
+
+console.log(
+  `${c.cyan}> add_to_cart${c.reset} ${c.dim}(network timeout, agent retries with the same key)${c.reset}`,
+);
+const retried = show(await client.callTool({ name: 'add_to_cart', arguments: addArgs }));
+console.log(
+  `  idempotent_replay=${retried.idempotent_replay}, still ${retried.item_count} items, ${c.green}${retried.subtotal.display}${c.reset}`,
+);
+await sleep(pause);
+
+console.log(`${c.cyan}> add_to_cart${c.reset} {"quantity":99} ${c.dim}(over the limit)${c.reset}`);
+const tooMany = await client.callTool({
+  name: 'add_to_cart',
+  arguments: { cart_id: cart.cart_id, sku: pick.sku, quantity: 99 },
+});
+console.log(
+  `  isError=${tooMany.isError} ${c.dim}${(tooMany.content as Array<{ text: string }>)[0].text}${c.reset}`,
 );
 await sleep(pause);
 
 console.log(
-  `\n${c.bold}Next: create_cart and checkout with human approval (coming soon)${c.reset}`,
+  `\n${c.bold}Next: checkout with human approval of the exact total (coming soon)${c.reset}`,
 );
 await client.close();

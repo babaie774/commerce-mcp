@@ -56,9 +56,32 @@ const warm = await connect();
 for (const q of queries) await warm.callTool({ name: 'search_products', arguments: q });
 await warm.close();
 
+// Cart setup: in-stock SKUs, one fresh cart per add_to_cart call, one filled cart for get_cart.
+const setup = await connect();
+const inStock = (
+  (await setup.callTool({ name: 'search_products', arguments: { limit: 20, sort: 'price_asc' } }))
+    .structuredContent as { items: Array<{ sku: string }> }
+).items.map((p) => p.sku);
+const cartIds: string[] = [];
+for (let i = 0; i < N; i++) {
+  const res = await setup.callTool({ name: 'create_cart', arguments: {} });
+  cartIds.push((res.structuredContent as { cart_id: string }).cart_id);
+}
+const filled = cartIds[0];
+for (const sku of inStock.slice(0, 3))
+  await setup.callTool({ name: 'add_to_cart', arguments: { cart_id: filled, sku } });
+await setup.close();
+
 const results = [
   await run('search_products', (i) => queries[i % queries.length]),
   await run('get_product', (i) => ({ sku: `JW-RIN-${String((i % 20) * 6 + 1).padStart(4, '0')}` })),
+  await run('create_cart', () => ({})),
+  await run('add_to_cart', (i) => ({
+    cart_id: cartIds[i],
+    sku: inStock[i % inStock.length],
+    idempotency_key: `bench-${i}-${Date.now()}`,
+  })),
+  await run('get_cart', () => ({ cart_id: filled })),
 ];
 console.table(results);
 console.log(JSON.stringify({ node: process.version, platform: process.platform, results }));
