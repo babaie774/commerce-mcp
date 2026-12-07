@@ -15,11 +15,18 @@ describe('MCP server over Streamable HTTP (real client)', () => {
     await h.close();
   });
 
-  it('identifies itself and lists both read-only tools with schemas', async () => {
+  it('identifies itself and lists all tools; catalog tools are read-only', async () => {
     expect(h.client.getServerVersion()).toMatchObject({ name: 'commerce-mcp' });
     const { tools } = await h.client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(['get_product', 'search_products']);
-    for (const t of tools) {
+    expect(tools.map((t) => t.name).sort()).toEqual([
+      'add_to_cart',
+      'create_cart',
+      'get_cart',
+      'get_product',
+      'search_products',
+      'update_cart_item',
+    ]);
+    for (const t of tools.filter((t) => ['get_product', 'search_products'].includes(t.name))) {
       expect(t.annotations?.readOnlyHint).toBe(true);
       expect(t.inputSchema.type).toBe('object');
       expect(t.outputSchema?.type).toBe('object');
