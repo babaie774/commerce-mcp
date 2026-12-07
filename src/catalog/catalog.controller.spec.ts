@@ -38,8 +38,8 @@ describe('REST catalog API', () => {
     );
   });
 
-  it('GET /health reports the database', async () => {
+  it('GET /health reports the database and Redis', async () => {
     const res = await h.app.inject({ method: 'GET', url: '/health' });
-    expect(res.json()).toEqual({ status: 'ok', db: 'up' });
+    expect(res.json()).toEqual({ status: 'ok', db: 'up', redis: 'up' });
   });
 });
