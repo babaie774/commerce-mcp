@@ -46,3 +46,34 @@ Short records of the important choices: what, why, and what we gave up.
 
 - **What:** a seeded PRNG generates the same 120 products every time.
 - **Why:** tests and the eval compute the expected answer in plain JS and compare with what SQL returns. No hand-written fixtures to keep in sync.
+
+## 9. Carts in Redis, catalog in Postgres (Day 2)
+
+- **What:** carts live in Redis (`cart:{id}:meta` and `cart:{id}:items` hashes) with a TTL (default 24 h) that every write pushes forward. Products, stock and prices stay in Postgres.
+- **Why:** carts are short-lived, written often, and mostly abandoned. Redis gives cheap writes and automatic clean-up with TTL, with no cron job deleting old rows.
+- **Trade-off:** a cart is lost if Redis loses data (no AOF in the dev setup). Acceptable for carts; orders (Day 3) go to Postgres, where durability matters.
+
+## 10. One Lua script per cart write
+
+- **What:** `add_to_cart` runs one Lua script that checks the cart exists, checks the idempotency key, checks `current + qty <= min(stock, per-line cap)` and the line count, then writes and refreshes the TTL.
+- **Why:** "read, check, then write" from Node is a race: two parallel adds can both pass the check. Redis runs a script without interleaving other commands, so the check and write are one step. Test: 50 parallel adds on stock 7 add exactly 7.
+- **Alternative:** `WATCH`/`MULTI` optimistic locking. It works but needs a retry loop and more round trips. Lua is simpler here.
+- **Trade-off:** logic in Lua is harder to read and debug. Kept each script under 20 lines and tested every branch against a real Redis.
+
+## 11. Idempotency keys for non-idempotent tools
+
+- **What:** `create_cart` and `add_to_cart` take an optional `idempotency_key`. The key is stored with a fingerprint of the request (`product_id:qty`) in the same script as the write. Same key + same request = replay (no change, `idempotent_replay: true`). Same key + different request = error.
+- **Why:** agents retry after timeouts, and the MCP client cannot know if the first call reached the server. Without a key, a retry adds the item twice.
+- **Choices:** a failed call does not store the key (so a fixed retry can reuse it). The replay returns the cart as it is now, not a saved copy of the old response (simpler; the agent cares about the current cart). `update_cart_item` sets an exact quantity, so it is idempotent by design and needs no key.
+- **Limit for now:** `create_cart` keys are global until OAuth (Day 4) gives each client its own key space.
+
+## 12. No price in the cart, no stock reservation
+
+- **What:** the cart stores only `product_id -> quantity`. `get_cart` reads live price and stock from Postgres and flags `insufficient_stock` or `product_removed` per line.
+- **Why:** a stored price goes stale, and the agent would show the user a wrong total. Reserving stock at add time lets abandoned carts block real buyers.
+- **Trade-off:** the total can change between "add" and "checkout". Day 3 fixes this at the right place: the approval request is bound to the exact total at checkout time, and stock is reserved only then.
+
+## 13. Hash tags in Redis keys
+
+- **What:** keys look like `cmcp:cart:{<id>}:items`. The `{...}` part decides the Redis Cluster slot.
+- **Why:** a Lua script may only touch keys in one slot on a cluster. With the hash tag, all keys of one cart (meta, items, idempotency) are in the same slot, so the scripts work on a cluster without changes.
