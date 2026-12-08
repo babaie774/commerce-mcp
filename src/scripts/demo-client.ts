@@ -99,7 +99,55 @@ console.log(
 );
 await sleep(pause);
 
+// --- Checkout: the agent asks, a human approves the exact total ---
+console.log(`\n${c.yellow}User:${c.reset} "Buy them"`);
+await sleep(pause);
+console.log(`${c.cyan}> checkout${c.reset} {"cart_id":"...","idempotency_key":"buy-..."}`);
+const checkoutArgs = { cart_id: cart.cart_id, idempotency_key: `buy-${Date.now()}` };
+const order = (await client.callTool({ name: 'checkout', arguments: checkoutArgs }))
+  .structuredContent as {
+  order_id: string;
+  status: string;
+  total: { amount_minor: number; currency: string; display: string };
+};
 console.log(
-  `\n${c.bold}Next: checkout with human approval of the exact total (coming soon)${c.reset}`,
+  `  status=${c.yellow}${order.status}${c.reset}, total locked at ${c.green}${order.total.display}${c.reset} ${c.dim}(no stock taken yet)${c.reset}`,
 );
+await sleep(pause);
+
+const base = new URL(process.env.MCP_URL ?? 'http://localhost:3000/mcp').origin;
+const decide = (amount: number) =>
+  fetch(`${base}/api/orders/${order.order_id}/approve`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${process.env.APPROVER_API_KEY ?? 'dev-approver-key-change-me'}`,
+    },
+    body: JSON.stringify({ amount_minor: amount, currency: order.total.currency }),
+  });
+console.log(
+  `\n${c.yellow}Human (store app):${c.reset} approves ${c.dim}a wrong amount by mistake${c.reset}`,
+);
+const wrong = await decide(order.total.amount_minor - 100);
+console.log(
+  `  HTTP ${wrong.status} ${c.dim}${((await wrong.json()) as { message: string }).message}${c.reset}`,
+);
+await sleep(pause);
+console.log(`${c.yellow}Human (store app):${c.reset} approves exactly ${order.total.display}`);
+const ok = await decide(order.total.amount_minor);
+console.log(
+  `  HTTP ${ok.status} status=${c.green}${((await ok.json()) as { status: string }).status}${c.reset}`,
+);
+await sleep(pause);
+
+console.log(
+  `\n${c.cyan}> get_order_status${c.reset} {"order_id":"${order.order_id.slice(0, 8)}..."}`,
+);
+const st = await client.callTool({
+  name: 'get_order_status',
+  arguments: { order_id: order.order_id },
+});
+const text = (st.content as Array<{ text: string }>)[0].text.split('\n');
+console.log(`  ${c.green}${text[0]}${c.reset}`);
+console.log(`  ${c.dim}${text.at(-1)}${c.reset}`);
 await client.close();

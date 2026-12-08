@@ -1,0 +1,79 @@
+{
+  "node": "v22.23.5",
+  "platform": "linux",
+  "results": [
+    {
+      "tool": "search_products",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 21.4,
+      "p95_ms": 36.6,
+      "p99_ms": 75.1,
+      "throughput_rps": 426
+    },
+    {
+      "tool": "get_product",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 14.7,
+      "p95_ms": 23.3,
+      "p99_ms": 29.4,
+      "throughput_rps": 643
+    },
+    {
+      "tool": "create_cart",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 12.3,
+      "p95_ms": 22,
+      "p99_ms": 29.3,
+      "throughput_rps": 733
+    },
+    {
+      "tool": "add_to_cart",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 16.9,
+      "p95_ms": 25,
+      "p99_ms": 30.4,
+      "throughput_rps": 568
+    },
+    {
+      "tool": "get_cart",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 13.9,
+      "p95_ms": 20.1,
+      "p99_ms": 22.6,
+      "throughput_rps": 690
+    },
+    {
+      "tool": "checkout",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 19.4,
+      "p95_ms": 30.7,
+      "p99_ms": 36.3,
+      "throughput_rps": 494
+    },
+    {
+      "tool": "get_order_status",
+      "calls": 300,
+      "concurrency": 10,
+      "errors": 0,
+      "p50_ms": 13.2,
+      "p95_ms": 23.1,
+      "p99_ms": 25.7,
+      "throughput_rps": 693
+    }
+  ],
+  "date": "2026-12-08",
+  "machine": "4 vCPU / 16 GB Linux VM, client+server+Postgres 16+Redis on one host",
+  "N": 300
+}

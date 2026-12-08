@@ -42,9 +42,11 @@ function ansiToHtml(line) {
   return html + '</span>'.repeat(open);
 }
 
+// Like a real terminal: when the output is taller than the window, old lines scroll away.
+const MAX_LINES = 28;
 const page = (visible, cursor) => `<!doctype html><html><body style="margin:0;background:#0d1117">
 <div style="font:15px/1.5 'DejaVu Sans Mono',monospace;color:#c9d1d9;padding:18px 22px;width:1100px;height:820px;box-sizing:border-box;white-space:pre-wrap">
-<div style="color:#8b949e;margin-bottom:8px">$ npm run demo</div>${visible.map(ansiToHtml).join('\n')}${cursor ? '<span style="background:#c9d1d9">&nbsp;</span>' : ''}</div></body></html>`;
+<div style="color:#8b949e;margin-bottom:8px">$ npm run demo</div>${visible.slice(-MAX_LINES).map(ansiToHtml).join('\n')}${cursor ? '<span style="background:#c9d1d9">&nbsp;</span>' : ''}</div></body></html>`;
 
 // 3. One frame per line reveal; hold longer on blank lines (pauses between steps).
 const dir = mkdtempSync(join(tmpdir(), 'demo-'));

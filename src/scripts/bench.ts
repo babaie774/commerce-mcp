@@ -68,6 +68,18 @@ for (let i = 0; i < N; i++) {
   cartIds.push((res.structuredContent as { cart_id: string }).cart_id);
 }
 const filled = cartIds[0];
+// Checkout needs one non-empty cart per call (one pending order per cart).
+const checkoutCarts: string[] = [];
+for (let i = 0; i < N; i++) {
+  const res = await setup.callTool({ name: 'create_cart', arguments: {} });
+  const id = (res.structuredContent as { cart_id: string }).cart_id;
+  await setup.callTool({
+    name: 'add_to_cart',
+    arguments: { cart_id: id, sku: inStock[i % inStock.length] },
+  });
+  checkoutCarts.push(id);
+}
+let lastOrder = '';
 for (const sku of inStock.slice(0, 3))
   await setup.callTool({ name: 'add_to_cart', arguments: { cart_id: filled, sku } });
 await setup.close();
@@ -82,6 +94,21 @@ const results = [
     idempotency_key: `bench-${i}-${Date.now()}`,
   })),
   await run('get_cart', () => ({ cart_id: filled })),
+  await run('checkout', (i) => ({
+    cart_id: checkoutCarts[i],
+    idempotency_key: `bench-co-${i}-${Date.now()}`,
+  })),
 ];
+{
+  const c = await connect();
+  const res = await c.callTool({
+    name: 'checkout',
+    arguments: { cart_id: checkoutCarts[0], idempotency_key: `bench-co-x-${Date.now()}` },
+  });
+  // cart 0 already has a pending order, so this is an error; read the id from the message
+  lastOrder = (res.content as Array<{ text: string }>)[0].text.match(/[0-9a-f-]{36}/)?.[0] ?? '';
+  await c.close();
+}
+results.push(await run('get_order_status', () => ({ order_id: lastOrder })));
 console.table(results);
 console.log(JSON.stringify({ node: process.version, platform: process.platform, results }));
