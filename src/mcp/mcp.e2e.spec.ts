@@ -20,8 +20,10 @@ describe('MCP server over Streamable HTTP (real client)', () => {
     const { tools } = await h.client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([
       'add_to_cart',
+      'checkout',
       'create_cart',
       'get_cart',
+      'get_order_status',
       'get_product',
       'search_products',
       'update_cart_item',
