@@ -77,3 +77,41 @@ Short records of the important choices: what, why, and what we gave up.
 
 - **What:** keys look like `cmcp:cart:{<id>}:items`. The `{...}` part decides the Redis Cluster slot.
 - **Why:** a Lua script may only touch keys in one slot on a cluster. With the hash tag, all keys of one cart (meta, items, idempotency) are in the same slot, so the scripts work on a cluster without changes.
+
+## 14. Checkout creates a pending order; only a human can approve it (Day 3)
+
+- **What:** `checkout` saves an order in Postgres with status `pending_approval`, the exact lines and the total. There is no approve tool. Approval is `POST /api/orders/:id/approve`, protected by `APPROVER_API_KEY`, which the agent never gets.
+- **Why:** the whole point is that the agent can ask but cannot say yes. If approval were an MCP tool, or a link with a token inside the tool result, the model (or a prompt injection in a product description) could approve on its own.
+- **Alternative:** a signed approval link returned to the agent; an "approve" tool with a confirmation flag.
+- **Trade-off:** one shared approver key is crude. Day 4 replaces it with OAuth scopes: agent tokens never get `orders:approve`.
+
+## 15. The approval must repeat the exact amount
+
+- **What:** the approve request carries `amount_minor` and `currency`. If they do not equal the locked total to the cent, the server answers 409 and changes nothing.
+- **Why:** the human approves what they saw. If the order changed between showing and approving (or the UI has a bug), a mismatch is refused instead of charging a different amount.
+- **Trade-off:** the client must send the amount back, a bit more work for the store UI.
+
+## 16. Price locked at checkout, stock taken at approval
+
+- **What:** order lines store the unit price at checkout time. Stock is reduced only when the human approves.
+- **Why:** the human must approve a fixed number. Taking stock at checkout would let unapproved (maybe abandoned) orders block real buyers for 15 minutes.
+- **Trade-off:** stock can run out between checkout and approval. Then the order becomes `failed` with a clear reason, and the agent is told to fix the cart and try again.
+
+## 17. One transaction with row locks for approval
+
+- **What:** `SELECT ... FROM orders WHERE id = $1 FOR UPDATE`, then `SELECT ... FROM products WHERE id = ANY($1) ORDER BY id FOR UPDATE`, check every line, update stock, set `confirmed`, commit.
+- **Why:** parallel approvals (double click, retries) must confirm once. Two orders sharing products must not oversell. Locking products in id order means two transactions always lock in the same order, so they cannot deadlock.
+- **Alternative:** `UPDATE products SET stock_qty = stock_qty - n WHERE stock_qty >= n` per line without locks, plus a rollback if one line fails. It works, but partial updates need a savepoint and the locking order is not fixed.
+- **Tests:** 10 parallel approvals → 1 confirmed; 2 orders racing for stock 1 → 1 confirmed, 1 failed.
+
+## 18. Checkout idempotency with unique indexes, not Redis
+
+- **What:** `idempotency_key` is required for `checkout` and has a unique index. A second unique partial index allows only one `pending_approval` order per cart. If an insert hits the key index, we return the existing order as a replay; if it hits the cart index, we return a clear error with the pending order id.
+- **Why:** the database decides the race, so 20 parallel retries create exactly one order without extra locks.
+- **Trade-off:** keys are global until OAuth gives each client its own key space.
+
+## 19. Lazy expiry with the database clock
+
+- **What:** a pending order expires after `CHECKOUT_APPROVAL_TTL_SECONDS`. There is no cron job: `get_order_status`, `approve` and a new `checkout` of the same cart mark it `expired` when `approval_expires_at <= now()` (Postgres time).
+- **Why:** no background worker to run or monitor; the database clock avoids clock skew between app servers.
+- **Trade-off:** an expired order shows as `pending_approval` in raw SQL until someone reads it. Fine for an MVP; a reporting job can run the same UPDATE.
