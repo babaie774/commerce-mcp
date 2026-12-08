@@ -6,6 +6,7 @@ import { ENV, Env } from './config/env.js';
 import { dataSourceOptions } from './database/data-source.js';
 import { HealthController } from './health/health.controller.js';
 import { McpModule } from './mcp/mcp.module.js';
+import { OrdersModule } from './orders/orders.module.js';
 import { RedisModule } from './redis/redis.module.js';
 
 @Module({})
@@ -19,6 +20,7 @@ export class AppModule {
         RedisModule,
         CatalogModule,
         CartsModule,
+        OrdersModule,
         McpModule,
       ],
       providers: [{ provide: ENV, useValue: env }],

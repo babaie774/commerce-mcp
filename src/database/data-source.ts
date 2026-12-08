@@ -2,9 +2,10 @@ import 'reflect-metadata';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import { Product } from '../catalog/product.entity.js';
 import { CreateProducts1765000000000 } from './migrations/1765000000000-create-products.js';
+import { CreateOrders1765200000000 } from './migrations/1765200000000-create-orders.js';
 
 export const ENTITIES = [Product];
-export const MIGRATIONS = [CreateProducts1765000000000];
+export const MIGRATIONS = [CreateProducts1765000000000, CreateOrders1765200000000];
 
 export function dataSourceOptions(url: string): DataSourceOptions {
   return {

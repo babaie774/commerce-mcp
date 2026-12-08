@@ -57,6 +57,11 @@ export class CartService {
     return this.view(input.cart_id, false);
   }
 
+  /** Removes a cart for good (used after the order is confirmed). */
+  async remove(cartId: string): Promise<void> {
+    await this.store.delete(cartId);
+  }
+
   async add(input: AddToCartInput): Promise<CartView> {
     const product = await this.resolve(input);
     if (product.stockQty <= 0) {

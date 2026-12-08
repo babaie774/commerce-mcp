@@ -186,6 +186,11 @@ export class CartStore {
     throw new Error(`Unexpected cart script reply: ${status}`);
   }
 
+  /** Deletes a cart (after a confirmed order). Idempotency keys expire on their own. */
+  async delete(cartId: string): Promise<void> {
+    await this.redis.del(this.metaKey(cartId), this.itemsKey(cartId));
+  }
+
   async get(cartId: string): Promise<RawCart | null> {
     const res = await this.redis
       .multi()
