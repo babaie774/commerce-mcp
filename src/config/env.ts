@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
-/** Default for local runs only. Production refuses to start with it. */
-export const DEV_APPROVER_KEY = 'dev-approver-key-change-me';
+/** Defaults for local runs only. Production refuses the built-in dev authorization server. */
+export const DEV_AGENT_SECRET = 'dev-agent-secret-change-me';
+export const DEV_APPROVER_SECRET = 'dev-approver-secret-change-me';
 
 const EnvSchema = z
   .object({
@@ -23,15 +24,32 @@ const EnvSchema = z
     CART_MAX_LINES: z.coerce.number().int().min(1).max(100).default(20),
     /** How long a human has to approve a checkout. After this the order expires. */
     CHECKOUT_APPROVAL_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(900),
+    /** Public URL of this server. Token audiences and OAuth metadata are built from it. */
+    PUBLIC_BASE_URL: z
+      .url()
+      .default('http://localhost:3000')
+      .transform((u) => u.replace(/\/+$/, '')),
     /**
-     * Secret for the human approval endpoints. The MCP agent never gets it.
-     * (Day 4 replaces this with OAuth scopes.)
+     * dev: this app also runs a small OAuth 2.1 authorization server (local runs, tests, demos).
+     * external: tokens come from a real identity provider (Auth0, Keycloak, Entra ...).
      */
-    APPROVER_API_KEY: z.string().min(16).default(DEV_APPROVER_KEY),
+    AUTH_MODE: z.enum(['dev', 'external']).default('dev'),
+    OAUTH_ISSUER: z.url().optional(),
+    OAUTH_JWKS_URL: z.url().optional(),
+    ACCESS_TOKEN_TTL_SECONDS: z.coerce.number().int().min(60).max(86400).default(600),
+    /** Secrets of the two pre-registered dev clients (dev mode only). */
+    DEV_AGENT_CLIENT_SECRET: z.string().min(16).default(DEV_AGENT_SECRET),
+    DEV_APPROVER_CLIENT_SECRET: z.string().min(16).default(DEV_APPROVER_SECRET),
+    /** Comma-separated redirect URIs for the dev public client (authorization code + PKCE). */
+    DEV_WEB_REDIRECT_URIS: z.string().default('http://localhost:3001/callback'),
   })
-  .refine((e) => e.NODE_ENV !== 'production' || e.APPROVER_API_KEY !== DEV_APPROVER_KEY, {
-    path: ['APPROVER_API_KEY'],
-    message: 'set a real APPROVER_API_KEY in production',
+  .refine((e) => e.NODE_ENV !== 'production' || e.AUTH_MODE === 'external', {
+    path: ['AUTH_MODE'],
+    message: 'use AUTH_MODE=external with a real identity provider in production',
+  })
+  .refine((e) => e.AUTH_MODE !== 'external' || (e.OAUTH_ISSUER && e.OAUTH_JWKS_URL), {
+    path: ['OAUTH_ISSUER'],
+    message: 'AUTH_MODE=external needs OAUTH_ISSUER and OAUTH_JWKS_URL',
   });
 
 export type Env = z.infer<typeof EnvSchema>;
