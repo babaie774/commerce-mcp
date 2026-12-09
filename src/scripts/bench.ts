@@ -2,7 +2,7 @@
  * Latency benchmark over real MCP calls (HTTP + JSON-RPC + Postgres).
  * Usage: npm start (in another terminal), then npm run bench
  */
-import { connect } from './mcp-client.js';
+import { connect, MCP_URL } from './mcp-client.js';
 
 const N = Number(process.env.BENCH_N ?? 300);
 const CONCURRENCY = Number(process.env.BENCH_CONCURRENCY ?? 10);
@@ -20,7 +20,9 @@ function pct(sorted: number[], p: number): number {
 }
 
 async function run(tool: string, argsFor: (i: number) => Record<string, unknown>) {
-  const clients = await Promise.all(Array.from({ length: CONCURRENCY }, () => connect()));
+  const clients = await Promise.all(
+    Array.from({ length: CONCURRENCY }, async () => (await connect()).client),
+  );
   const times: number[] = [];
   let errors = 0;
   let next = 0;
@@ -52,12 +54,12 @@ async function run(tool: string, argsFor: (i: number) => Record<string, unknown>
 }
 
 // warm up connections and Postgres caches
-const warm = await connect();
+const warm = (await connect()).client;
 for (const q of queries) await warm.callTool({ name: 'search_products', arguments: q });
 await warm.close();
 
 // Cart setup: in-stock SKUs, one fresh cart per add_to_cart call, one filled cart for get_cart.
-const setup = await connect();
+const setup = (await connect()).client;
 const inStock = (
   (await setup.callTool({ name: 'search_products', arguments: { limit: 20, sort: 'price_asc' } }))
     .structuredContent as { items: Array<{ sku: string }> }
@@ -100,7 +102,7 @@ const results = [
   })),
 ];
 {
-  const c = await connect();
+  const c = (await connect()).client;
   const res = await c.callTool({
     name: 'checkout',
     arguments: { cart_id: checkoutCarts[0], idempotency_key: `bench-co-x-${Date.now()}` },
@@ -110,5 +112,42 @@ const results = [
   await c.close();
 }
 results.push(await run('get_order_status', () => ({ order_id: lastOrder })));
+
+// OAuth: how long a client waits for a token (client credentials, ES256 signing).
+{
+  const base = new URL(MCP_URL).origin;
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    resource: `${base}/mcp`,
+    client_id: 'demo-agent',
+    client_secret: process.env.MCP_CLIENT_SECRET ?? 'dev-agent-secret-change-me',
+  }).toString();
+  const times: number[] = [];
+  let errors = 0;
+  const started = performance.now();
+  for (let i = 0; i < N; i++) {
+    const t0 = performance.now();
+    const res = await fetch(`${base}/oauth/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    await res.arrayBuffer();
+    times.push(performance.now() - t0);
+    if (!res.ok) errors++;
+  }
+  const wall = (performance.now() - started) / 1000;
+  times.sort((a, b) => a - b);
+  results.push({
+    tool: 'oauth/token (client_credentials)',
+    calls: times.length,
+    concurrency: 1,
+    errors,
+    p50_ms: +pct(times, 50).toFixed(1),
+    p95_ms: +pct(times, 95).toFixed(1),
+    p99_ms: +pct(times, 99).toFixed(1),
+    throughput_rps: +(times.length / wall).toFixed(0),
+  });
+}
 console.table(results);
 console.log(JSON.stringify({ node: process.version, platform: process.platform, results }));

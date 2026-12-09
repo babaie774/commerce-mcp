@@ -163,7 +163,7 @@ const cases: Case[] = [
   { name: 'error: bad cursor', args: { cursor: 'abc' }, expectError: true },
 ];
 
-const client = await connect();
+const client = (await connect()).client;
 const rows: Array<{ case: string; pass: boolean; ms: number; note: string }> = [];
 for (const c of cases) {
   const t0 = performance.now();

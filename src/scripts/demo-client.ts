@@ -2,7 +2,7 @@
  * Terminal demo: what an AI agent does with this server, step by step.
  * Run the server first (npm start), then: npm run demo
  */
-import { connect } from './mcp-client.js';
+import { approverToken, connect } from './mcp-client.js';
 
 const c = {
   dim: '\x1b[2m',
@@ -17,8 +17,12 @@ const pause = Number(process.env.DEMO_PAUSE_MS ?? 900);
 
 type Item = { id: string; sku: string; name: string; price: { display: string } };
 
-const client = await connect();
-console.log(`${c.bold}Agent connected to commerce-mcp${c.reset}\n`);
+// No token yet: the server answers 401, the SDK reads /.well-known/oauth-protected-resource/mcp,
+// finds the authorization server and gets a token with client credentials.
+const { client, provider } = await connect();
+const granted = (await provider.tokens())?.scope ?? '';
+console.log(`${c.bold}Agent signed in with OAuth 2.1 and connected to commerce-mcp${c.reset}`);
+console.log(`  ${c.dim}client=demo-agent scopes:${c.reset} ${granted}\n`);
 await sleep(pause);
 
 const { tools } = await client.listTools();
@@ -116,25 +120,33 @@ console.log(
 await sleep(pause);
 
 const base = new URL(process.env.MCP_URL ?? 'http://localhost:3000/mcp').origin;
-const decide = (amount: number) =>
+const decide = (amount: number, token: string) =>
   fetch(`${base}/api/orders/${order.order_id}/approve`, {
     method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      authorization: `Bearer ${process.env.APPROVER_API_KEY ?? 'dev-approver-key-change-me'}`,
-    },
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
     body: JSON.stringify({ amount_minor: amount, currency: order.total.currency }),
   });
+
+// The agent tries to approve its own order. Its token is bound to /mcp (wrong audience for the
+// store API), and the authorization server never gives it orders:approve anyway.
+console.log(`\n${c.yellow}Agent:${c.reset} tries to approve its own order`);
+const self = await decide(order.total.amount_minor, (await provider.tokens())!.access_token);
+const why = self.headers.get('www-authenticate')?.match(/error="[^"]+"/)?.[0] ?? '';
+console.log(
+  `  HTTP ${self.status} ${why} ${c.dim}(token is for /mcp only, and has no orders:approve)${c.reset}`,
+);
+await sleep(pause);
+const humanToken = await approverToken();
 console.log(
   `\n${c.yellow}Human (store app):${c.reset} approves ${c.dim}a wrong amount by mistake${c.reset}`,
 );
-const wrong = await decide(order.total.amount_minor - 100);
+const wrong = await decide(order.total.amount_minor - 100, humanToken);
 console.log(
   `  HTTP ${wrong.status} ${c.dim}${((await wrong.json()) as { message: string }).message}${c.reset}`,
 );
 await sleep(pause);
 console.log(`${c.yellow}Human (store app):${c.reset} approves exactly ${order.total.display}`);
-const ok = await decide(order.total.amount_minor);
+const ok = await decide(order.total.amount_minor, humanToken);
 console.log(
   `  HTTP ${ok.status} status=${c.green}${((await ok.json()) as { status: string }).status}${c.reset}`,
 );
