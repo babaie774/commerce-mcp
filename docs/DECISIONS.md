@@ -115,3 +115,30 @@ Short records of the important choices: what, why, and what we gave up.
 - **What:** a pending order expires after `CHECKOUT_APPROVAL_TTL_SECONDS`. There is no cron job: `get_order_status`, `approve` and a new `checkout` of the same cart mark it `expired` when `approval_expires_at <= now()` (Postgres time).
 - **Why:** no background worker to run or monitor; the database clock avoids clock skew between app servers.
 - **Trade-off:** an expired order shows as `pending_approval` in raw SQL until someone reads it. Fine for an MVP; a reporting job can run the same UPDATE.
+
+## 20. OAuth 2.1 by the MCP spec, with a built-in dev authorization server
+
+- **What:** `/mcp` is an OAuth 2.1 protected resource. No token → 401 with `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp"` (RFC 9728). The metadata names the authorization server. In `AUTH_MODE=dev` the app runs that server itself (client credentials, authorization code + PKCE S256, ES256 JWTs). In `AUTH_MODE=external` it only verifies tokens from a real identity provider through its JWKS URL. Production refuses dev mode.
+- **Why:** the MCP spec says the MCP server is a resource server and the authorization server can be separate. Keeping them separate in code means switching to Auth0/Keycloak/Entra is a config change. The dev server makes `npm run demo` and the tests work with no account anywhere.
+- **Alternative:** a static API key per client. Simpler, but no scopes, no expiry, no standard discovery, and MCP clients would not know how to get one.
+- **Trade-off:** the dev server keeps its key in memory (restart = all tokens invalid, replicas do not share keys) and has no refresh tokens, revocation or dynamic client registration. Fine for local runs, and the reason production must use an external provider.
+
+## 21. One scope per kind of action, checked before the MCP server runs
+
+- **What:** `catalog:read`, `cart:read`, `cart:write`, `orders:read`, `orders:write`, `orders:approve`. A map in `src/auth/scopes.ts` gives each tool its scope. The controller reads the JSON-RPC body (one message or a batch) and answers **403 `insufficient_scope`** with the missing scope in `WWW-Authenticate`, so a client can ask for more (MCP "step-up" authorization). `initialize` and `tools/list` work with any valid token.
+- **Why:** checking in one place, before any tool code, is easy to test and hard to forget. Listing all tools to every client lets an agent see what exists and which scope it would need.
+- **Alternative:** check scopes inside each tool handler (easy to miss one), or hide tools the token cannot call (the client cannot discover what to ask for).
+- **Safety net:** registering a tool that has no scope throws at startup, and a test compares the tool list with the map. Deny by default.
+
+## 22. Two audiences: `/mcp` for agents, `/api` for the store app
+
+- **What:** `/oauth/token` requires `resource` (RFC 8707). The token's `aud` is exactly that URL. `/mcp` accepts only `aud = PUBLIC_BASE_URL/mcp`; approve/reject accept only `aud = PUBLIC_BASE_URL/api` with `orders:approve`.
+- **Why:** a token stolen from (or leaked by) the agent cannot be replayed against the approval API, and a token for some other service cannot be used here (no "confused deputy").
+- **Agent vs approver:** they are different clients. `orders:approve` is not in `demo-agent`'s allowed scopes, so even if a prompt injection makes the agent ask for it, the authorization server refuses (`invalid_scope`). This replaces the Day 3 shared approver key.
+- **Trade-off:** two token requests for a client that needs both surfaces. Only the human's back office needs `/api`, so in practice nobody pays it.
+
+## 23. Scope grant = requested ∩ allowed
+
+- **What:** a client gets the scopes it asked for that it is allowed to have. No scope asked = everything it is allowed. Unknown scope = `invalid_scope`. The token response always lists the granted scopes.
+- **Why:** this is what RFC 6749 expects, and it is what the MCP SDK does on step-up: it asks for more, and the server decides.
+- **Trade-off:** a client can get fewer scopes than it asked for without an error, so it must read `scope` in the response (the SDK does).

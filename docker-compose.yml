@@ -23,6 +23,10 @@ services:
       DATABASE_URL: postgres://commerce:commerce@db:5432/commerce
       REDIS_URL: redis://redis:6379
       PORT: 3000
+      # Local demo: run the built-in dev OAuth server. Production needs AUTH_MODE=external.
+      NODE_ENV: development
+      AUTH_MODE: dev
+      PUBLIC_BASE_URL: http://localhost:3000
     ports: ['3000:3000']
     depends_on:
       db:
