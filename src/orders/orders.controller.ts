@@ -15,13 +15,15 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { ApproverGuard } from './approver.guard.js';
+import { RequireScope, ScopeGuard } from '../auth/scope.guard.js';
+import { SCOPES } from '../auth/scopes.js';
 import { ApproveInput, CheckoutInput, GetOrderStatusInput, RejectInput } from './order.schemas.js';
 import { OrderError, OrderService } from './order.service.js';
 
 /**
  * REST view of orders. Checkout and status are what the agent can also do over MCP.
- * approve / reject are for the human only and need the approver key.
+ * approve / reject are for the human only: they need an access token with orders:approve,
+ * which the agent client can never get.
  */
 @Controller('api/orders')
 export class OrdersController {
@@ -47,14 +49,16 @@ export class OrdersController {
 
   @Post(':orderId/approve')
   @HttpCode(200)
-  @UseGuards(ApproverGuard)
+  @UseGuards(ScopeGuard)
+  @RequireScope(SCOPES.ordersApprove)
   approve(@Param('orderId') orderId: string, @Body() body: Record<string, unknown> | undefined) {
     return run(() => this.orders.approve(parse(ApproveInput, { ...body, order_id: orderId })));
   }
 
   @Post(':orderId/reject')
   @HttpCode(200)
-  @UseGuards(ApproverGuard)
+  @UseGuards(ScopeGuard)
+  @RequireScope(SCOPES.ordersApprove)
   reject(@Param('orderId') orderId: string, @Body() body: Record<string, unknown> | undefined) {
     return run(() => this.orders.reject(parse(RejectInput, { ...body, order_id: orderId })));
   }

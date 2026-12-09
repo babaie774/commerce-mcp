@@ -1,7 +1,6 @@
 import { DataSource } from 'typeorm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { CartView } from '../carts/cart.schemas.js';
-import { DEV_APPROVER_KEY } from '../config/env.js';
 import { startHarness, type Harness } from '../test/mcp-harness.js';
 import type { OrderView } from './order.schemas.js';
 
@@ -14,7 +13,7 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
   let b: Row; // another product with stock >= 10
   let keyN = 0;
   const key = () => `order-test-${process.pid}-${++keyN}`;
-  const approver = { authorization: `Bearer ${DEV_APPROVER_KEY}` };
+  let approver: Record<string, string>; // demo-approver token with orders:approve
 
   const call = async <T = OrderView>(name: string, args: Record<string, unknown>) => {
     const res = await h.client.callTool({ name, arguments: args });
@@ -40,6 +39,7 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
     call('checkout', { cart_id: cartId, idempotency_key });
   const approve = (id: string, body: object, headers: Record<string, string> = approver) =>
     h.app.inject({ method: 'POST', url: `/api/orders/${id}/approve`, payload: body, headers });
+  const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
   const stockOf = async (p: Row) =>
     ((await ds.query('SELECT stock_qty FROM products WHERE id = $1', [p.id])) as Row[])[0]
       .stock_qty;
@@ -48,6 +48,7 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
 
   beforeAll(async () => {
     h = await startHarness();
+    approver = await h.approver();
     ds = h.app.get(DataSource);
     const rows = (await ds.query(
       `SELECT id, sku, price_minor, stock_qty FROM products WHERE stock_qty >= 10 ORDER BY sku DESC LIMIT 2`,
@@ -164,15 +165,32 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
     expect(noKey.isError).toBe(true);
   });
 
-  it('approve and reject need the approver key; the agent cannot use them', async () => {
+  it('approve and reject need an orders:approve token; the agent cannot get one', async () => {
     const cartId = await cartWith([a, 1]);
     const { data: order } = await checkout(cartId);
     const body = { amount_minor: a.price_minor, currency: 'USD' };
-    expect((await approve(order.order_id, body, {})).statusCode).toBe(401);
-    expect(
-      (await approve(order.order_id, body, { authorization: 'Bearer wrong-key-1234567890' }))
-        .statusCode,
-    ).toBe(401);
+    const none = await approve(order.order_id, body, {});
+    expect(none.statusCode).toBe(401);
+    expect(none.headers['www-authenticate']).toContain(
+      `resource_metadata="${h.baseUrl}/.well-known/oauth-protected-resource/api"`,
+    );
+    const garbage = await approve(order.order_id, body, bearer('not.a.jwt'));
+    expect(garbage.statusCode).toBe(401);
+    expect(garbage.headers['www-authenticate']).toContain('error="invalid_token"');
+    // The agent's own token (even for the right audience) has no orders:approve -> 403.
+    const agentApi = await h.token({ clientId: 'demo-agent', resource: 'api' });
+    const forbidden = await approve(order.order_id, body, bearer(agentApi));
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.headers['www-authenticate']).toContain('scope="orders:approve"');
+    // The agent cannot even ask for the scope: the authorization server refuses it.
+    await expect(
+      h.token({ clientId: 'demo-agent', resource: 'api', scope: 'orders:approve' }),
+    ).rejects.toThrow(/invalid_scope/);
+    // An approver token minted for /mcp is the wrong audience for the REST API.
+    const wrongAud = await h.token({ clientId: 'demo-approver', resource: 'mcp' });
+    const aud = await approve(order.order_id, body, bearer(wrongAud));
+    expect(aud.statusCode).toBe(401);
+    expect(aud.headers['www-authenticate']).toContain('aud');
     const rej = await h.app.inject({
       method: 'POST',
       url: `/api/orders/${order.order_id}/reject`,
