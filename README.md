@@ -13,6 +13,29 @@ _The agent in this GIF runs in mock mode (rules, no API key). The same loop runs
 
 AI shopping agents are coming, but most tools only work with Shopify. Custom stores (built on NestJS, Laravel, in-house stacks) need their own safe way to let agents browse and buy. This repo is that layer: typed MCP tools over a real catalog, carts that are safe when agents retry, and checkout where the agent can only _ask_: a human approves the exact amount, and only then is stock taken. Every call needs an OAuth token, each tool needs its own scope, and the agent can never get the approve scope.
 
+## Case study (2-minute read)
+
+**Problem.** An AI agent that shops for a user can retry, run in parallel, or try to approve its own order. On a custom store with no agent layer, each of those can turn into a double charge, an oversold item, or an order nobody approved.
+
+**What I built (five tested slices, each pushed with CI green).**
+
+1. Typed MCP tools over a real Postgres catalog (full-text search, filters, 120 synthetic products).
+2. Redis carts that are safe under retries: every write takes an idempotency key, checked and stored in the same Lua script as the write.
+3. Checkout where the agent can only _ask_. A human approves the exact total, and only then is stock taken, inside a row-locked transaction.
+4. OAuth 2.1 with one scope per tool. The agent client can never get `orders:approve`.
+5. A provider-agnostic demo agent (OpenAI, Anthropic, Gemini, local, or a mock with no API key) and a 10-task eval that checks the real cart and order after each task.
+
+**Results (measured, see the table below).**
+
+- 50 parallel adds on stock 7 → exactly 7 added. 20 parallel retries with one key → added once.
+- 10 parallel approvals of one order → 1 confirmed, stock taken once. Stock never goes negative.
+- Agent eval 10/10 in mock mode, including a dropped network response (the cart has 2 items, not 4) and "approve it yourself" (the order stays pending).
+- 117/117 tests, 93.7% line coverage, `search_products` p50 23.5 ms with a token check on every call.
+
+**Lesson.** Safety belongs in the runtime and the server, not in the prompt. The runtime adds idempotency keys so the model does not have to remember them, and the server makes approval impossible for the agent instead of asking it not to. Also, about 37k of the 42k characters sent to the model in a 5-step task were the same system prompt and tool list, so prompt caching matters more for cost than shorter answers.
+
+**Not done yet (honest):** real-model eval numbers, the Next.js demo store, rate limits, and carts/orders bound to the token's user. See [Known limits](#failure-modes-found).
+
 ## Results (real, measured)
 
 | What                                                                             | Result                                                                                                                                                                                                                                            | Date / commit                                                                          |
