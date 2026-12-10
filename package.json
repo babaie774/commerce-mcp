@@ -1,6 +1,6 @@
 {
   "name": "commerce-mcp",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "MCP server that lets AI agents search, compare and buy from custom (non-Shopify) stores, with human approval on checkout.",
   "license": "MIT",
   "private": true,
@@ -21,7 +21,9 @@
     "db:seed": "node dist/database/seed.js",
     "demo": "node dist/scripts/demo-client.js",
     "bench": "node dist/scripts/bench.js",
-    "eval": "node dist/scripts/eval-search.js"
+    "eval": "node dist/scripts/eval-search.js",
+    "agent": "node dist/scripts/agent-cli.js",
+    "eval:agent": "node dist/scripts/eval-agent.js"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

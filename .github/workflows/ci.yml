@@ -41,13 +41,14 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:cov
-      - name: Search eval against the running server
+      - name: Search eval and agent eval (mock model) against the running server
         env:
           DATABASE_URL: postgres://commerce:commerce@localhost:5432/commerce_test
         run: |
           node dist/main.js &
           for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
           npm run eval
+          npm run eval:agent
 
   docker:
     runs-on: ubuntu-latest
