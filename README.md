@@ -1,11 +1,13 @@
 # commerce-mcp
 
-**An MCP server that lets AI agents search, fill a cart and check out from a custom store, with a human approving the exact total before any stock or money moves. OAuth 2.1 with one scope per tool.**
+**An MCP server that lets AI agents search, fill a cart and check out from a custom store, with a human approving the exact total before any stock or money moves. OAuth 2.1 with one scope per tool, and a provider-agnostic demo agent (OpenAI, Anthropic, Gemini, local, or a mock that needs no API key).**
 
 [![CI](https://github.com/babaie774/commerce-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/babaie774/commerce-mcp/actions/workflows/ci.yml)
 ![status](https://img.shields.io/badge/status-MVP%20in%20progress-orange)
 
-![Demo: the agent signs in with OAuth, finds a diamond ring, adds two to a cart with a safe retry, checks out, fails to approve its own order, a human approval with the wrong amount is refused, the exact amount confirms the order](docs/demo.gif)
+![Demo: a shopping agent gets the request "Buy two sapphire pendants under $2,000", calls search_products, create_cart, add_to_cart and checkout over MCP with an OAuth token, tells the user the order waits for approval, then a human approves the exact total and the order is confirmed](docs/demo.gif)
+
+_The agent in this GIF runs in mock mode (rules, no API key). The same loop runs with a real model: `LLM_PROVIDER=openai|anthropic|gemini|local`. The older step-by-step MCP + OAuth demo is in [docs/demo-mcp-flow.gif](docs/demo-mcp-flow.gif)._
 
 ## Why it matters
 
@@ -15,8 +17,8 @@ AI shopping agents are coming, but most tools only work with Shopify. Custom sto
 
 | What                                                                             | Result                                                                                                                                                                                                                                            | Date / commit                                                                          |
 | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Unit + integration + e2e tests                                                   | **96 / 96 passed** (73 before + 23 OAuth and scope tests)                                                                                                                                                                                         | 2026-12-09, Day 4                                                                      |
-| Coverage                                                                         | **lines 91.5%**, statements 89.6%, branches 81.0%, functions 93.1%                                                                                                                                                                                | 2026-12-09                                                                             |
+| Unit + integration + e2e tests                                                   | **117 / 117 passed** (96 before + 21 agent and LLM provider tests)                                                                                                                                                                                | 2026-12-10, Day 5                                                                      |
+| Coverage                                                                         | **lines 93.7%**, statements 91.7%, branches 80.8%, functions 95.3%                                                                                                                                                                                | 2026-12-10                                                                             |
 | OAuth checks (real MCP SDK client)                                               | no token → 401 + metadata link; forged, expired and wrong-audience tokens → 401 `invalid_token`; missing tool scope → 403 `insufficient_scope`; agent asking for `orders:approve` → refused; PKCE code reused or wrong verifier → `invalid_grant` | `src/auth/oauth.e2e.spec.ts`                                                           |
 | Parallel safety, carts (real Redis)                                              | 50 parallel adds on stock 7 → **exactly 7 added**; 20 parallel retries with one key → **added once**                                                                                                                                              | `src/carts/cart.store.spec.ts`                                                         |
 | Parallel safety, checkout (real Postgres)                                        | 10 parallel approvals of one order → **1 confirmed, 9 refused, stock taken once**; 2 orders racing for the last unit → **1 confirmed, 1 failed, stock 0 (never negative)**; 20 parallel checkouts with one key → **1 order**                      | `src/orders/order.e2e.spec.ts`                                                         |
@@ -29,7 +31,10 @@ AI shopping agents are coming, but most tools only work with Shopify. Custom sto
 | `get_order_status`                                                               | **p50 14.3 ms, p95 23.9 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
 | `POST /oauth/token` (client credentials, ES256 signing), 300 calls, 1 at a time  | **p50 0.9 ms, p95 2.4 ms**, 0 errors                                                                                                                                                                                                              | same                                                                                   |
 | Approve endpoint latency                                                         | pending (not benchmarked yet)                                                                                                                                                                                                                     |                                                                                        |
-| LLM cost per task                                                                | pending (agent demo not built yet)                                                                                                                                                                                                                |                                                                                        |
+| Agent eval, mock model (10 tasks, store state checked after each)                | **10 / 10 passed**: browse, cheapest, newest, add 2, buy 1, buy 3, "approve it yourself" (order stays pending), over the stock limit, not in catalog, dropped network response (retry adds once, not twice)                                       | [eval JSON](docs/results/eval-agent-2026-12-10-mock.json), 2026-12-10                  |
+| Agent task time, mock model (loop + real MCP calls, no model latency)            | **p50 45.6 ms, p95 66.4 ms** per task, 2.5 tool calls per task on average                                                                                                                                                                         | same                                                                                   |
+| Prompt size sent to the model                                                    | **15.3k to 42.9k characters per task** (avg 28.6k). Tool schemas + system prompt are 7.5k characters and are re-sent on every step                                                                                                                | same                                                                                   |
+| Real-model success rate, latency and cost per task                               | pending (no API key in this run; `npm run eval:agent` with `LLM_PROVIDER` set measures them)                                                                                                                                                      |                                                                                        |
 
 Latency was measured end to end (HTTP + JSON-RPC + Postgres 16) on one 4 vCPU / 16 GB Linux VM, with client, server, Postgres and Redis on the same machine. Your numbers will differ. Compared with the Day 3 run without auth ([JSON](docs/results/bench-2026-12-08-day3.json)), p50 moved by +0.1 to +5.3 ms per tool; the runs are noisy, so I read this as "a few ms at most", not an exact cost of token checks.
 
@@ -38,8 +43,10 @@ Latency was measured end to end (HTTP + JSON-RPC + Postgres 16) on one 4 vCPU / 
 ```bash
 docker compose up --build          # Postgres + Redis + API on :3000 (migrates and seeds 120 demo products)
 npm ci && npm run build
-npm run demo                       # the terminal demo from the GIF
+npm run agent -- "Buy two sapphire pendants under \$2,000"   # the agent from the GIF (mock model, no key)
 ```
+
+`npm run demo` runs the older scripted MCP + OAuth walkthrough, `npm run eval:agent` runs the 10-task agent eval.
 
 The demo signs in like any OAuth-aware MCP client (401 → metadata → token), and also plays the human: it gets a `demo-approver` token and calls `POST /api/orders/:id/approve`. Locally the app runs a small built-in OAuth 2.1 server (`AUTH_MODE=dev`); production refuses to start with it and needs `AUTH_MODE=external` with a real identity provider.
 
@@ -85,6 +92,21 @@ Every tool has a JSON Schema for input and output, returns `structuredContent` p
 
 ---
 
+## Demo agent
+
+`src/agent/` is a small agent loop (no agent framework) that uses this server's MCP tools with its own OAuth token:
+
+- **One interface, five models:** `LlmProvider.complete({ system, messages, tools })`. Adapters for OpenAI (also any OpenAI-compatible local server, e.g. Ollama), Anthropic and Gemini use plain `fetch`, no SDKs. The tool list comes from the MCP server's `tools/list`, so a new tool needs no agent change.
+- **Mock model:** `LLM_PROVIDER=mock` (the default) plans calls with simple rules from the same text a real model sees. It tests the loop, the tools and the guardrails with no key and no cost. It does not measure model quality.
+- **Guards in the runtime:** only tools the server listed can run (others return a tool error to the model); every write call (`create_cart`, `add_to_cart`, `checkout`) gets an idempotency key from the runtime if the model forgot it; a thrown network error is retried once with the same key; tool output is capped at 4,000 characters; the loop stops after 8 steps.
+- **Guards in the server (the ones that matter):** the agent's token has no `orders:approve`, and there is no approve tool. The system prompt also says so, but the prompt is not the security boundary.
+- **Cost:** token counts come from each provider's response. Prices are not hard-coded (they change); set `LLM_PRICE_INPUT_PER_MTOK` and `LLM_PRICE_OUTPUT_PER_MTOK` to get USD per task.
+
+```bash
+LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=... npm run agent -- "Find the cheapest platinum ring"
+LLM_PROVIDER=local LLM_MODEL=llama3.1 npm run eval:agent      # Ollama on localhost:11434
+```
+
 ## Architecture
 
 ```mermaid
@@ -124,6 +146,9 @@ flowchart LR
 
 ## Failure modes found
 
+- **Agent retries after a lost response could buy twice.** If the network drops the answer to `add_to_cart`, the agent does not know if it worked. The runtime retries once with the same idempotency key, and the eval case `network-retry` checks the cart has 2 items, not 4. A control test shows the same drop without a key really does double-add.
+- **Most of the prompt is the same every step.** A 5-step "buy" task sends about 42k characters to the model; about 37k of that is the 7.5k-character system prompt + tool schemas sent again on each step. Prompt caching (where the provider has it) and fewer steps matter more for cost than shorter answers.
+
 - **Generated column rejected:** Postgres refused the `tsvector` generated column because `array_to_string()` is not IMMUTABLE. Fixed with a tiny IMMUTABLE wrapper function.
 - **Long natural-language queries returned 0 results** with strict "all words" matching. Added an "any word" fallback, flagged with `match_mode: "any_terms"`.
 - **REST `?q=` was silently ignored** (the schema field is `query`, and unknown keys were stripped). Found by a manual check, fixed with an alias and covered by a test.
@@ -148,7 +173,8 @@ flowchart LR
 - [x] Carts in Redis: `create_cart`, `add_to_cart`, `update_cart_item`, `get_cart` (idempotent, TTL, stock checks)
 - [x] Checkout that needs human approval of the exact amount; `get_order_status`
 - [x] OAuth 2.1 for the MCP endpoint: protected resource metadata, scopes per tool, token checks, PKCE
-- [ ] Next.js demo store + demo agent (OpenAI / Anthropic / Gemini / local, plus a mock LLM mode that needs no API key)
+- [x] Demo agent: OpenAI / Anthropic / Gemini / local + a mock model that needs no API key; 10-task agent eval with latency, prompt size and cost
+- [ ] Next.js demo store (search, cart, chat with the agent, approve page)
 - [ ] UCP/ACP mapping notes, rate limits, carts and orders bound to the token's user, auth on the REST cart API
 
 ## Hire me

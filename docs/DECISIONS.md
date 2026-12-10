@@ -142,3 +142,28 @@ Short records of the important choices: what, why, and what we gave up.
 - **What:** a client gets the scopes it asked for that it is allowed to have. No scope asked = everything it is allowed. Unknown scope = `invalid_scope`. The token response always lists the granted scopes.
 - **Why:** this is what RFC 6749 expects, and it is what the MCP SDK does on step-up: it asks for more, and the server decides.
 - **Trade-off:** a client can get fewer scopes than it asked for without an error, so it must read `scope` in the response (the SDK does).
+
+## 24. Own small agent loop and fetch-based adapters, no agent framework or vendor SDKs
+
+- **What:** `src/agent/agent.ts` is about 200 lines: call the model, run the tool calls over MCP, add the results, repeat (max 8 steps). One `LlmProvider` interface with adapters for OpenAI (and any OpenAI-compatible local server), Anthropic and Gemini, each a single `fetch` call.
+- **Why:** the demo agent exists to show the MCP server. A small loop is easy to read in an interview, easy to test with a fake `fetch`, and has no framework version churn. Tools come from `tools/list`, so the server stays the single source of truth.
+- **Alternative:** LangChain / Vercel AI SDK / vendor SDKs. Less code for streaming and retries, but more dependencies and more magic between the model and the tools.
+- **Trade-off:** no streaming and no provider-specific features (prompt caching, parallel tool call settings) yet.
+
+## 25. A mock model as the default provider
+
+- **What:** with no `LLM_PROVIDER`, the agent uses a rule-based mock that plans search → cart → checkout from the user text and the tool result text.
+- **Why:** anyone can run the demo and the eval with no key and no cost, and CI runs the full agent loop against the real server on every push.
+- **Trade-off:** the mock passing says the loop, tools and guards work. It says nothing about how well a real model picks products. That number stays "pending" until a real-model eval run.
+
+## 26. The runtime, not the model, owns idempotency keys and retries
+
+- **What:** for `create_cart`, `add_to_cart` and `checkout`, the runtime adds `idempotency_key = agent-<runId>-<toolCallId>` when the model did not send one. A thrown error (timeout, reset) is retried once with the same arguments. A tool error (`isError`) is not retried: it goes back to the model.
+- **Why:** models forget optional fields, and they cannot know if a call that timed out was applied. The key makes "retry" safe; the eval case `network-retry` drops a real response and checks the cart has 2 items, not 4.
+- **Trade-off:** a model that really wants two separate adds of the same item must use two tool calls (different ids), which is what models do anyway.
+
+## 27. Measure prompt size in characters, cost only with real prices
+
+- **What:** every run records the characters sent to the model (system + tool schemas + messages) and the provider's token counts. Cost = tokens × prices from `LLM_PRICE_INPUT_PER_MTOK` / `LLM_PRICE_OUTPUT_PER_MTOK`; with no prices, cost is `null` ("unknown").
+- **Why:** prices change often and a hard-coded table goes stale silently. Characters are provider-independent and showed the main cost driver: the 7.5k-character tool schemas + system prompt are sent again on every step.
+- **Trade-off:** characters are not tokens; real token counts need a real provider run.

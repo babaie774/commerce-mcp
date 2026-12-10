@@ -1,4 +1,6 @@
-// Records docs/demo.gif from the real output of `npm run demo`.
+// Records a GIF from the real output of a demo script.
+//   node tools/record-demo.mjs [out.gif] [script.js] [args...]
+// Default: docs/demo.gif from dist/scripts/demo-client.js (`npm run demo`).
 // Needs: a running server, Chrome/Chromium (CHROME_PATH) and ffmpeg.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -8,9 +10,12 @@ import puppeteer from 'puppeteer-core';
 
 const chrome = process.env.CHROME_PATH ?? '/usr/bin/google-chrome';
 const out = process.argv[2] ?? 'docs/demo.gif';
+const script = process.argv[3] ?? 'dist/scripts/demo-client.js';
+const scriptArgs = process.argv.slice(4);
+const label = process.env.DEMO_LABEL ?? '$ npm run demo';
 
 // 1. Run the real demo and capture its output (with colors).
-const raw = execFileSync('node', ['dist/scripts/demo-client.js'], {
+const raw = execFileSync('node', [script, ...scriptArgs], {
   env: { ...process.env, DEMO_PAUSE_MS: '0', FORCE_COLOR: '1' },
   encoding: 'utf8',
 });
@@ -46,7 +51,7 @@ function ansiToHtml(line) {
 const MAX_LINES = 28;
 const page = (visible, cursor) => `<!doctype html><html><body style="margin:0;background:#0d1117">
 <div style="font:15px/1.5 'DejaVu Sans Mono',monospace;color:#c9d1d9;padding:18px 22px;width:1100px;height:820px;box-sizing:border-box;white-space:pre-wrap">
-<div style="color:#8b949e;margin-bottom:8px">$ npm run demo</div>${visible.slice(-MAX_LINES).map(ansiToHtml).join('\n')}${cursor ? '<span style="background:#c9d1d9">&nbsp;</span>' : ''}</div></body></html>`;
+<div style="color:#8b949e;margin-bottom:8px">${esc(label)}</div>${visible.slice(-MAX_LINES).map(ansiToHtml).join('\n')}${cursor ? '<span style="background:#c9d1d9">&nbsp;</span>' : ''}</div></body></html>`;
 
 // 3. One frame per line reveal; hold longer on blank lines (pauses between steps).
 const dir = mkdtempSync(join(tmpdir(), 'demo-'));

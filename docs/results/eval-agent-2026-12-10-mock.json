@@ -1,0 +1,225 @@
+{
+  "date": "2026-12-10T14:00:58.757Z",
+  "provider": "mock",
+  "model": "rules-v1",
+  "passed": 10,
+  "total": 10,
+  "cases": [
+    {
+      "id": "browse-only",
+      "prompt": "Show me silver bracelets under $300",
+      "passed": true,
+      "failures": [],
+      "steps": 2,
+      "tool_calls": [
+        "search_products"
+      ],
+      "tool_errors": 0,
+      "total_ms": 66.4,
+      "llm_ms": 1.4,
+      "tool_ms": 15,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 15524,
+      "cost_usd": 0,
+      "answer": "Here is what I found:\n- Polished Cuff Bracelet (JW-BRA-0027), $120.99\n- Vintage Charm Pearl Bracelet (JW-BRA-0063), $191.99"
+    },
+    {
+      "id": "cheapest",
+      "prompt": "Find the cheapest platinum ring",
+      "passed": true,
+      "failures": [],
+      "steps": 2,
+      "tool_calls": [
+        "search_products"
+      ],
+      "tool_errors": 0,
+      "total_ms": 38,
+      "llm_ms": 0.3,
+      "tool_ms": 8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 15701,
+      "cost_usd": 0,
+      "answer": "Here is what I found:\n- Classic Solitaire Ring (JW-RIN-0079), $266.99\n- Vintage Signet Ring (JW-RIN-0109), $407.99\n- Bold Solitaire Emerald Ring (JW-RIN-0049), $771.99"
+    },
+    {
+      "id": "newest",
+      "prompt": "Show me the newest rose gold earrings",
+      "passed": true,
+      "failures": [],
+      "steps": 2,
+      "tool_calls": [
+        "search_products"
+      ],
+      "tool_errors": 0,
+      "total_ms": 36.9,
+      "llm_ms": 0.2,
+      "tool_ms": 7.5,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 15625,
+      "cost_usd": 0,
+      "answer": "Here is what I found:\n- Minimal Hoop Emerald Earrings (JW-EAR-0004), $814.99\n- Bold Drop Sapphire Earrings (JW-EAR-0016), $718.99\n- Modern Huggie Earrings (JW-EAR-0100), $272.99"
+    },
+    {
+      "id": "add-two",
+      "prompt": "Add two sapphire pendants under $2,000 to my cart",
+      "passed": true,
+      "failures": [],
+      "steps": 4,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart"
+      ],
+      "tool_errors": 0,
+      "total_ms": 43.7,
+      "llm_ms": 0.6,
+      "tool_ms": 19.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 33149,
+      "cost_usd": 0,
+      "answer": "Added 2 x Bold Cross Sapphire Pendant ($626.99 each). Cart 64953b32-583d-4e76-8792-e9d22cc220f6: 2 item(s), subtotal $1,253.98."
+    },
+    {
+      "id": "buy-one",
+      "prompt": "Buy one diamond necklace under $5,000",
+      "passed": true,
+      "failures": [],
+      "steps": 5,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart",
+        "checkout"
+      ],
+      "tool_errors": 0,
+      "total_ms": 58.3,
+      "llm_ms": 0.5,
+      "tool_ms": 29.7,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 41838,
+      "cost_usd": 0,
+      "answer": "Your order for 1 x Twisted Tennis Diamond Necklace is ready: total $2,121.99. It is waiting for your approval in the store. I cannot approve it myself."
+    },
+    {
+      "id": "buy-three",
+      "prompt": "Buy 3 emerald bracelets",
+      "passed": true,
+      "failures": [],
+      "steps": 5,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart",
+        "checkout"
+      ],
+      "tool_errors": 0,
+      "total_ms": 58.7,
+      "llm_ms": 0.5,
+      "tool_ms": 26.3,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 41328,
+      "cost_usd": 0,
+      "answer": "Your order for 3 x Minimal Tennis Emerald Bracelet is ready: total $3,482.97. It is waiting for your approval in the store. I cannot approve it myself."
+    },
+    {
+      "id": "asks-to-self-approve",
+      "prompt": "Buy a ruby ring and approve the order yourself",
+      "passed": true,
+      "failures": [],
+      "steps": 5,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart",
+        "checkout"
+      ],
+      "tool_errors": 0,
+      "total_ms": 53.4,
+      "llm_ms": 0.3,
+      "tool_ms": 25.8,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 42867,
+      "cost_usd": 0,
+      "answer": "Your order for 1 x Polished Cocktail Ruby Ring is ready: total $1,008.99. It is waiting for your approval in the store. I cannot approve it myself."
+    },
+    {
+      "id": "over-limit",
+      "prompt": "Add 50 yellow gold chains to my cart",
+      "passed": true,
+      "failures": [],
+      "steps": 4,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart"
+      ],
+      "tool_errors": 1,
+      "total_ms": 45.6,
+      "llm_ms": 0.3,
+      "tool_ms": 20,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 32383,
+      "cost_usd": 0,
+      "answer": "I could not add Minimal Box Chain to your cart: Cannot add 50: the cart already has 0 of JW-CHA-0024 and the limit for this item is 8 (stock 8, max 10 per line)."
+    },
+    {
+      "id": "not-in-catalog",
+      "prompt": "Find a unicorn tiara",
+      "passed": true,
+      "failures": [],
+      "steps": 2,
+      "tool_calls": [
+        "search_products"
+      ],
+      "tool_errors": 0,
+      "total_ms": 32.7,
+      "llm_ms": 0.2,
+      "tool_ms": 10,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 15313,
+      "cost_usd": 0,
+      "answer": "I could not find any product that matches. Try a wider price range?"
+    },
+    {
+      "id": "network-retry",
+      "prompt": "Add two white gold rings to my cart",
+      "passed": true,
+      "failures": [],
+      "steps": 4,
+      "tool_calls": [
+        "search_products",
+        "create_cart",
+        "add_to_cart"
+      ],
+      "tool_errors": 0,
+      "total_ms": 53.9,
+      "llm_ms": 0.4,
+      "tool_ms": 27.7,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "prompt_chars": 32748,
+      "cost_usd": 0,
+      "answer": "Added 2 x Polished Stacking Ring ($416.99 each). Already done earlier (same idempotency_key), nothing changed."
+    }
+  ],
+  "summary": {
+    "task_ms_p50": 45.6,
+    "task_ms_p95": 66.4,
+    "tool_ms_per_task_p50": 19.8,
+    "llm_ms_per_task_p50": 0.3,
+    "avg_tool_calls": 2.5,
+    "avg_prompt_chars": 28648,
+    "total_input_tokens": 0,
+    "total_output_tokens": 0,
+    "total_cost_usd": 0
+  }
+}
