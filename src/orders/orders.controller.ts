@@ -13,11 +13,11 @@ import {
   Post,
   Query,
   UnprocessableEntityException,
-  UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
-import { RequireScope, ScopeGuard } from '../auth/scope.guard.js';
+import { CurrentAuth, Protected } from '../auth/scope.guard.js';
 import { SCOPES } from '../auth/scopes.js';
+import type { AuthInfo } from '../auth/token.service.js';
 import {
   ApproveInput,
   CheckoutInput,
@@ -28,9 +28,10 @@ import {
 import { OrderError, OrderService } from './order.service.js';
 
 /**
- * REST view of orders. Checkout and status are what the agent can also do over MCP.
+ * REST view of orders. Checkout and status are what the agent can also do over MCP, with the
+ * same scopes, and orders are bound to the token's `sub` like there.
  * approve / reject are for the human only: they need an access token with orders:approve,
- * which the agent client can never get.
+ * which the agent client can never get. Every route has the per-token rate limit.
  */
 @Controller('api/orders')
 export class OrdersController {
@@ -38,13 +39,16 @@ export class OrdersController {
 
   @Post()
   @HttpCode(201)
+  @Protected(SCOPES.ordersWrite)
   checkout(
+    @CurrentAuth() auth: AuthInfo,
     @Body() body: Record<string, unknown> | undefined,
     @Headers('idempotency-key') key?: string,
   ) {
     return run(() =>
       this.orders.checkout(
         parse(CheckoutInput, { ...body, idempotency_key: key ?? body?.idempotency_key }),
+        auth.subject,
       ),
     );
   }
@@ -55,30 +59,34 @@ export class OrdersController {
    * Declared before :orderId; Fastify also prefers static paths over parameters.
    */
   @Get('pending')
-  @UseGuards(ScopeGuard)
-  @RequireScope(SCOPES.ordersApprove)
+  @Protected(SCOPES.ordersApprove)
   async pending(@Query() query: Record<string, unknown>) {
     const orders = await this.orders.listPending(parse(ListPendingInput, query ?? {}));
     return { orders, count: orders.length };
   }
 
   @Get(':orderId')
-  get(@Param('orderId') orderId: string) {
-    return run(() => this.orders.status(parse(GetOrderStatusInput, { order_id: orderId })));
+  @Protected(SCOPES.ordersRead)
+  get(@CurrentAuth() auth: AuthInfo, @Param('orderId') orderId: string) {
+    return run(() => {
+      const input = parse(GetOrderStatusInput, { order_id: orderId });
+      // The approver's back office reads any order (it must show the total before approving).
+      return auth.scopes.includes(SCOPES.ordersApprove)
+        ? this.orders.statusForApprover(input)
+        : this.orders.status(input, auth.subject);
+    });
   }
 
   @Post(':orderId/approve')
   @HttpCode(200)
-  @UseGuards(ScopeGuard)
-  @RequireScope(SCOPES.ordersApprove)
+  @Protected(SCOPES.ordersApprove)
   approve(@Param('orderId') orderId: string, @Body() body: Record<string, unknown> | undefined) {
     return run(() => this.orders.approve(parse(ApproveInput, { ...body, order_id: orderId })));
   }
 
   @Post(':orderId/reject')
   @HttpCode(200)
-  @UseGuards(ScopeGuard)
-  @RequireScope(SCOPES.ordersApprove)
+  @Protected(SCOPES.ordersApprove)
   reject(@Param('orderId') orderId: string, @Body() body: Record<string, unknown> | undefined) {
     return run(() => this.orders.reject(parse(RejectInput, { ...body, order_id: orderId })));
   }

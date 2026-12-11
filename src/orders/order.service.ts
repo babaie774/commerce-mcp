@@ -68,6 +68,10 @@ const ORDER_COLS = `id, cart_id, status, total_minor, currency, idempotency_key,
  *    and confirm. Parallel approvals of one order, or two orders fighting for the last
  *    unit, cannot oversell.
  * 3. reject, or nothing happens and the order expires (checked lazily on every read).
+ *
+ * Every order has an owner: the `sub` of the token that made the checkout. Only that user
+ * can read it (or replay its checkout). For anyone else it is "not found". The approver
+ * (orders:approve) is the store's back office and can read and decide any order.
  */
 @Injectable()
 export class OrderService {
@@ -79,11 +83,11 @@ export class OrderService {
     @Inject(ENV) private readonly env: Env,
   ) {}
 
-  async checkout(input: CheckoutInput): Promise<OrderView> {
-    const replay = await this.findReplay(input);
+  async checkout(input: CheckoutInput, owner: string): Promise<OrderView> {
+    const replay = await this.findReplay(input, owner);
     if (replay) return replay;
 
-    const cart = await this.loadCart(input.cart_id);
+    const cart = await this.loadCart(input.cart_id, owner);
     if (cart.items.length === 0) {
       throw new OrderError('cart_empty', 'The cart is empty. Add items before checkout.');
     }
@@ -110,11 +114,13 @@ export class OrderService {
     let orderId: string;
     try {
       const [row] = (await qr.query(
-        `INSERT INTO orders (cart_id, total_minor, currency, idempotency_key, approval_expires_at)
-         VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+        `INSERT INTO orders
+           (cart_id, owner_sub, total_minor, currency, idempotency_key, approval_expires_at)
+         VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6))
          RETURNING id`,
         [
           input.cart_id,
+          owner,
           cart.subtotal.amount_minor,
           cart.subtotal.currency,
           input.idempotency_key,
@@ -137,9 +143,14 @@ export class OrderService {
     } catch (e) {
       await qr.rollbackTransaction();
       const constraint = (e as { constraint?: string }).constraint;
-      if (constraint === 'orders_idempotency_key_uq') {
-        // A parallel retry with the same key won the race. Answer like a replay.
-        const again = await this.findReplay(input);
+      if (
+        constraint === 'orders_owner_idempotency_key_uq' ||
+        constraint === 'orders_one_pending_per_cart_uq'
+      ) {
+        // A parallel retry with the same key may have won the race. Postgres can report either
+        // unique index for that case (it depends on the order the indexes are checked), so look
+        // for our key first and answer like a replay.
+        const again = await this.findReplay(input, owner);
         if (again) return again;
       }
       if (constraint === 'orders_one_pending_per_cart_uq') {
@@ -164,16 +175,26 @@ export class OrderService {
         total: cart.subtotal.amount_minor,
       }),
     );
-    return this.view(orderId, false);
+    return this.view(orderId, false, owner);
   }
 
-  async status(input: GetOrderStatusInput): Promise<OrderView> {
+  /** The order, if `owner` made it. Anyone else gets order_not_found. */
+  async status(input: GetOrderStatusInput, owner: string): Promise<OrderView> {
+    return this.refreshAndView(input.order_id, owner);
+  }
+
+  /** Back office (orders:approve): the approver must see any order before deciding it. */
+  async statusForApprover(input: GetOrderStatusInput): Promise<OrderView> {
+    return this.refreshAndView(input.order_id, undefined);
+  }
+
+  private async refreshAndView(orderId: string, owner: string | undefined): Promise<OrderView> {
     await this.ds.query(
       `UPDATE orders SET status = 'expired', decided_at = now()
         WHERE id = $1 AND status = 'pending_approval' AND approval_expires_at <= now()`,
-      [input.order_id],
+      [orderId],
     );
-    return this.view(input.order_id, false);
+    return this.view(orderId, false, owner);
   }
 
   /**
@@ -302,10 +323,11 @@ export class OrderService {
     }
   }
 
-  private async findReplay(input: CheckoutInput): Promise<OrderView | null> {
+  private async findReplay(input: CheckoutInput, owner: string): Promise<OrderView | null> {
+    // Keys are per owner: another user's order with the same key is invisible here.
     const [row] = (await this.ds.query(
-      `SELECT id, cart_id FROM orders WHERE idempotency_key = $1`,
-      [input.idempotency_key],
+      `SELECT id, cart_id FROM orders WHERE owner_sub = $1 AND idempotency_key = $2`,
+      [owner, input.idempotency_key],
     )) as Array<{ id: string; cart_id: string }>;
     if (!row) return null;
     if (row.cart_id !== input.cart_id) {
@@ -314,22 +336,27 @@ export class OrderService {
         'This idempotency_key was already used for a checkout of a different cart. Use a new key.',
       );
     }
-    return this.view(row.id, true);
+    return this.view(row.id, true, owner);
   }
 
-  private async loadCart(cartId: string): Promise<CartView> {
+  private async loadCart(cartId: string, owner: string): Promise<CartView> {
     try {
-      return await this.carts.get({ cart_id: cartId });
+      return await this.carts.get({ cart_id: cartId }, owner);
     } catch (e) {
       if (e instanceof CartError) throw new OrderError('cart_not_found', e.message);
       throw e;
     }
   }
 
-  private async view(orderId: string, replay: boolean): Promise<OrderView> {
-    const [o] = (await this.ds.query(`SELECT ${ORDER_COLS} FROM orders WHERE id = $1`, [
-      orderId,
-    ])) as OrderRow[];
+  /** `owner` undefined = no owner check (back office, or right after our own insert). */
+  private async view(orderId: string, replay: boolean, owner?: string): Promise<OrderView> {
+    const [o] = (await this.ds.query(
+      owner === undefined
+        ? `SELECT ${ORDER_COLS} FROM orders WHERE id = $1`
+        : `SELECT ${ORDER_COLS} FROM orders WHERE id = $1 AND owner_sub = $2`,
+      owner === undefined ? [orderId] : [orderId, owner],
+    )) as OrderRow[];
+    // Not found and "someone else's" give the same answer: no way to probe order ids.
     if (!o) throw notFound(orderId);
     const items = (await this.ds.query(
       `SELECT product_id, sku, name, quantity, unit_price_minor

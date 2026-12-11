@@ -29,7 +29,7 @@ export class ProtectedResourceController {
   api() {
     return this.doc(
       this.tokens.resources.api,
-      [SCOPES.ordersApprove, SCOPES.ordersRead],
+      [...MCP_SCOPES.filter((s) => s !== SCOPES.catalogRead), SCOPES.ordersApprove],
       'commerce-mcp store API',
     );
   }

@@ -48,13 +48,17 @@ export class CartService {
     });
   }
 
-  async create(input: CreateCartInput): Promise<CartView> {
-    const { id, replay } = await this.store.create(input.idempotency_key);
-    return this.view(id, replay);
+  /**
+   * Every method takes `owner`: the `sub` of the caller's access token. A cart can only be
+   * read or changed by the owner that created it. For anyone else it is "not found".
+   */
+  async create(input: CreateCartInput, owner: string): Promise<CartView> {
+    const { id, replay } = await this.store.create(owner, input.idempotency_key);
+    return this.view(owner, id, replay);
   }
 
-  async get(input: GetCartInput): Promise<CartView> {
-    return this.view(input.cart_id, false);
+  async get(input: GetCartInput, owner: string): Promise<CartView> {
+    return this.view(owner, input.cart_id, false);
   }
 
   /** Removes a cart for good (used after the order is confirmed). */
@@ -62,12 +66,13 @@ export class CartService {
     await this.store.delete(cartId);
   }
 
-  async add(input: AddToCartInput): Promise<CartView> {
+  async add(input: AddToCartInput, owner: string): Promise<CartView> {
     const product = await this.resolve(input);
     if (product.stockQty <= 0) {
       throw new CartError('out_of_stock', `${product.name} (${product.sku}) is out of stock.`);
     }
     const res = await this.store.add(
+      owner,
       input.cart_id,
       product.id,
       input.quantity,
@@ -76,7 +81,7 @@ export class CartService {
     );
     switch (res.status) {
       case 'ok':
-        return this.view(input.cart_id, res.replay);
+        return this.view(owner, input.cart_id, res.replay);
       case 'no_cart':
         throw notFound(input.cart_id);
       case 'qty_limit':
@@ -96,7 +101,7 @@ export class CartService {
     }
   }
 
-  async update(input: UpdateCartItemInput): Promise<CartView> {
+  async update(input: UpdateCartItemInput, owner: string): Promise<CartView> {
     const product = await this.resolve(input, input.quantity === 0);
     if (input.quantity > 0) {
       const max = Math.min(product.stockQty, this.env.CART_MAX_QTY_PER_LINE);
@@ -108,10 +113,10 @@ export class CartService {
         );
       }
     }
-    const res = await this.store.set(input.cart_id, product.id, input.quantity);
+    const res = await this.store.set(owner, input.cart_id, product.id, input.quantity);
     if (res.status === 'no_cart') throw notFound(input.cart_id);
     if (res.status === 'line_limit') throw lineLimit(this.env.CART_MAX_LINES);
-    return this.view(input.cart_id, false);
+    return this.view(owner, input.cart_id, false);
   }
 
   /**
@@ -134,8 +139,8 @@ export class CartService {
   }
 
   /** Reads the cart and prices it with live catalog prices and stock. */
-  private async view(cartId: string, replay: boolean): Promise<CartView> {
-    const raw = await this.store.get(cartId);
+  private async view(owner: string, cartId: string, replay: boolean): Promise<CartView> {
+    const raw = await this.store.get(owner, cartId);
     if (!raw) throw notFound(cartId);
 
     const ids = [...raw.items.keys()];

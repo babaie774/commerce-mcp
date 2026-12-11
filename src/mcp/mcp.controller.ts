@@ -55,7 +55,7 @@ export class McpController {
     // The SDK passes req.auth to tool handlers as extra.authInfo.
     (req.raw as typeof req.raw & { auth?: AuthInfo }).auth = result.auth;
 
-    const server = this.factory.create();
+    const server = this.factory.create(result.auth);
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined, // stateless mode
       enableJsonResponse: true,

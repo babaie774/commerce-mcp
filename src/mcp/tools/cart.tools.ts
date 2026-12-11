@@ -17,9 +17,10 @@ import { CartError, CartService } from '../../carts/cart.service.js';
 
 /**
  * Cart tools. They change state, but only inside a cart (no money moves),
- * so none of them is destructive. Checkout with human approval comes later.
+ * so none of them is destructive. `owner` is the `sub` of the caller's token:
+ * every cart belongs to the user who created it.
  */
-export function registerCartTools(server: McpServer, carts: CartService): void {
+export function registerCartTools(server: McpServer, carts: CartService, owner: string): void {
   server.registerTool(
     'create_cart',
     {
@@ -36,7 +37,7 @@ export function registerCartTools(server: McpServer, carts: CartService): void {
         openWorldHint: false,
       },
     },
-    (args) => handle(CreateCartInput, args, (input) => carts.create(input)),
+    (args) => handle(CreateCartInput, args, (input) => carts.create(input, owner)),
   );
 
   server.registerTool(
@@ -55,7 +56,7 @@ export function registerCartTools(server: McpServer, carts: CartService): void {
         openWorldHint: false,
       },
     },
-    (args) => handle(AddToCartInput, args, (input) => carts.add(input)),
+    (args) => handle(AddToCartInput, args, (input) => carts.add(input, owner)),
   );
 
   server.registerTool(
@@ -73,7 +74,7 @@ export function registerCartTools(server: McpServer, carts: CartService): void {
         openWorldHint: false,
       },
     },
-    (args) => handle(UpdateCartItemInput, args, (input) => carts.update(input)),
+    (args) => handle(UpdateCartItemInput, args, (input) => carts.update(input, owner)),
   );
 
   server.registerTool(
@@ -86,7 +87,7 @@ export function registerCartTools(server: McpServer, carts: CartService): void {
       outputSchema: cartViewShape,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => handle(GetCartInput, args, (input) => carts.get(input)),
+    (args) => handle(GetCartInput, args, (input) => carts.get(input, owner)),
   );
 }
 

@@ -13,9 +13,10 @@ import { OrderError, OrderService } from '../../orders/order.service.js';
 
 /**
  * Order tools. There is deliberately no "approve" tool: the agent can ask to buy,
- * but only a human with the approver key can say yes.
+ * but only a human with the approver key can say yes. `owner` is the `sub` of the
+ * caller's token: an agent sees only orders made with its own user's carts.
  */
-export function registerOrderTools(server: McpServer, orders: OrderService): void {
+export function registerOrderTools(server: McpServer, orders: OrderService, owner: string): void {
   server.registerTool(
     'checkout',
     {
@@ -33,7 +34,7 @@ export function registerOrderTools(server: McpServer, orders: OrderService): voi
         openWorldHint: false,
       },
     },
-    (args) => handle(CheckoutInput, args, (input) => orders.checkout(input)),
+    (args) => handle(CheckoutInput, args, (input) => orders.checkout(input, owner)),
   );
 
   server.registerTool(
@@ -46,7 +47,7 @@ export function registerOrderTools(server: McpServer, orders: OrderService): voi
       outputSchema: orderViewShape,
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
-    (args) => handle(GetOrderStatusInput, args, (input) => orders.status(input)),
+    (args) => handle(GetOrderStatusInput, args, (input) => orders.status(input, owner)),
   );
 }
 

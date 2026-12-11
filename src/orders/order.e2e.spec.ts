@@ -288,28 +288,26 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
 
   it('REST: checkout needs a key header, bad ids are 400, unknown orders 404', async () => {
     const cartId = await cartWith([a, 1]);
+    const agent = await h.agentApi(); // same user (sub) as the MCP client that made the cart
     const noKey = await h.app.inject({
       method: 'POST',
       url: '/api/orders',
       payload: { cart_id: cartId },
+      headers: agent,
     });
     expect(noKey.statusCode).toBe(400);
     const created = await h.app.inject({
       method: 'POST',
       url: '/api/orders',
       payload: { cart_id: cartId },
-      headers: { 'idempotency-key': key() },
+      headers: { ...agent, 'idempotency-key': key() },
     });
     expect(created.statusCode).toBe(201);
     const id = created.json().order_id;
-    expect((await h.app.inject({ method: 'GET', url: `/api/orders/${id}` })).json().status).toBe(
-      'pending_approval',
-    );
-    expect((await h.app.inject({ method: 'GET', url: '/api/orders/nope' })).statusCode).toBe(400);
-    const ghost = await h.app.inject({
-      method: 'GET',
-      url: '/api/orders/99999999-9999-4999-8999-999999999999',
-    });
+    const read = (url: string) => h.app.inject({ method: 'GET', url, headers: agent });
+    expect((await read(`/api/orders/${id}`)).json().status).toBe('pending_approval');
+    expect((await read('/api/orders/nope')).statusCode).toBe(400);
+    const ghost = await read('/api/orders/99999999-9999-4999-8999-999999999999');
     expect(ghost.statusCode).toBe(404);
     expect((await approve(id, { amount_minor: -5, currency: 'USD' })).statusCode).toBe(400);
   });

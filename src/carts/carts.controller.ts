@@ -14,6 +14,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { z } from 'zod';
+import { CurrentAuth, Protected } from '../auth/scope.guard.js';
+import { SCOPES } from '../auth/scopes.js';
+import type { AuthInfo } from '../auth/token.service.js';
 import {
   AddToCartInput,
   CreateCartInput,
@@ -24,7 +27,9 @@ import { CartError, CartService } from './cart.service.js';
 
 /**
  * REST view of carts for the demo store. The Idempotency-Key header works like
- * the MCP idempotency_key argument.
+ * the MCP idempotency_key argument. Same rules as the MCP tools: a bearer token for
+ * PUBLIC_BASE_URL/api with the tool's scope, carts bound to the token's `sub`, and the
+ * per-token rate limit.
  */
 @Controller('api/carts')
 export class CartsController {
@@ -32,18 +37,24 @@ export class CartsController {
 
   @Post()
   @HttpCode(201)
-  create(@Headers('idempotency-key') key?: string) {
-    return run(() => this.carts.create(parse(CreateCartInput, { idempotency_key: key })));
+  @Protected(SCOPES.cartWrite)
+  create(@CurrentAuth() auth: AuthInfo, @Headers('idempotency-key') key?: string) {
+    return run(() =>
+      this.carts.create(parse(CreateCartInput, { idempotency_key: key }), auth.subject),
+    );
   }
 
   @Get(':cartId')
-  get(@Param('cartId') cartId: string) {
-    return run(() => this.carts.get(parse(GetCartInput, { cart_id: cartId })));
+  @Protected(SCOPES.cartRead)
+  get(@CurrentAuth() auth: AuthInfo, @Param('cartId') cartId: string) {
+    return run(() => this.carts.get(parse(GetCartInput, { cart_id: cartId }), auth.subject));
   }
 
   @Post(':cartId/items')
   @HttpCode(200)
+  @Protected(SCOPES.cartWrite)
   add(
+    @CurrentAuth() auth: AuthInfo,
     @Param('cartId') cartId: string,
     @Body() body: Record<string, unknown> | undefined,
     @Headers('idempotency-key') key?: string,
@@ -55,13 +66,21 @@ export class CartsController {
           cart_id: cartId,
           idempotency_key: key ?? body?.idempotency_key,
         }),
+        auth.subject,
       ),
     );
   }
 
   @Patch(':cartId/items')
-  update(@Param('cartId') cartId: string, @Body() body: Record<string, unknown> | undefined) {
-    return run(() => this.carts.update(parse(UpdateCartItemInput, { ...body, cart_id: cartId })));
+  @Protected(SCOPES.cartWrite)
+  update(
+    @CurrentAuth() auth: AuthInfo,
+    @Param('cartId') cartId: string,
+    @Body() body: Record<string, unknown> | undefined,
+  ) {
+    return run(() =>
+      this.carts.update(parse(UpdateCartItemInput, { ...body, cart_id: cartId }), auth.subject),
+    );
   }
 }
 
