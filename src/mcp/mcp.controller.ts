@@ -2,6 +2,7 @@ import { Controller, Delete, Get, Logger, Post, Req, Res } from '@nestjs/common'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { authenticate, challenge } from '../auth/bearer.js';
+import { RateLimitService, rateLimitMessage } from '../auth/rate-limit.js';
 import { checkToolScopes } from '../auth/scopes.js';
 import { TokenService, type AuthInfo } from '../auth/token.service.js';
 import { McpServerFactory } from './mcp-server.factory.js';
@@ -13,6 +14,7 @@ export class McpController {
   constructor(
     private readonly factory: McpServerFactory,
     private readonly tokens: TokenService,
+    private readonly limits: RateLimitService,
   ) {}
 
   @Post()
@@ -29,7 +31,17 @@ export class McpController {
         .send(rpcError(-32001, result.message));
       return;
     }
-    // 2. May they call this tool? Missing scope -> 403 insufficient_scope with the scope to ask for
+    // 2. Too many requests from this token owner? -> 429 + Retry-After. Counted after the token
+    //    check (an unknown caller has no budget to spend) and before any tool code runs.
+    const limit = await this.limits.hit(result.auth);
+    if (!limit.allowed) {
+      reply
+        .code(429)
+        .header('retry-after', String(limit.retryAfterSeconds))
+        .send(rpcError(-32029, rateLimitMessage(limit)));
+      return;
+    }
+    // 3. May they call this tool? Missing scope -> 403 insufficient_scope with the scope to ask for
     //    (MCP "step-up" authorization). Checked before any tool code runs.
     const scopes = checkToolScopes(req.body, result.auth.scopes);
     if (!scopes.ok) {

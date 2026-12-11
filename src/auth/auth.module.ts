@@ -3,6 +3,7 @@ import type { Env } from '../config/env.js';
 import { DevAuthController } from './dev-auth.controller.js';
 import { DevAuthService } from './dev-auth.service.js';
 import { ProtectedResourceController } from './protected-resource.controller.js';
+import { RateLimitGuard, RateLimitService } from './rate-limit.js';
 import { ScopeGuard } from './scope.guard.js';
 import { TokenService } from './token.service.js';
 
@@ -14,8 +15,20 @@ export class AuthModule {
       module: AuthModule,
       global: true,
       controllers: [ProtectedResourceController, ...(dev ? [DevAuthController] : [])],
-      providers: [TokenService, ScopeGuard, ...(dev ? [DevAuthService] : [])],
-      exports: [TokenService, ScopeGuard, ...(dev ? [DevAuthService] : [])],
+      providers: [
+        TokenService,
+        ScopeGuard,
+        RateLimitService,
+        RateLimitGuard,
+        ...(dev ? [DevAuthService] : []),
+      ],
+      exports: [
+        TokenService,
+        ScopeGuard,
+        RateLimitService,
+        RateLimitGuard,
+        ...(dev ? [DevAuthService] : []),
+      ],
     };
   }
 }

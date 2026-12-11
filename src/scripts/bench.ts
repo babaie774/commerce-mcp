@@ -1,6 +1,8 @@
 /**
  * Latency benchmark over real MCP calls (HTTP + JSON-RPC + Postgres).
- * Usage: npm start (in another terminal), then npm run bench
+ * Usage: RATE_LIMIT_MAX=100000 npm start (in another terminal), then npm run bench
+ * The bench sends a few thousand calls with one client, so the default per-token
+ * rate limit (300 per minute) would answer 429 for most of them.
  */
 import { connect, MCP_URL } from './mcp-client.js';
 

@@ -15,5 +15,7 @@ export const testEnv = (overrides: Record<string, string> = {}) =>
     REDIS_URL: TEST_REDIS_URL,
     REDIS_KEY_PREFIX: TEST_REDIS_PREFIX,
     PORT: '0',
+    // Tests make many calls with one token. The rate limit test sets its own small limit.
+    RATE_LIMIT_MAX: '100000',
     ...overrides,
   });

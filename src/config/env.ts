@@ -42,6 +42,12 @@ const EnvSchema = z
     DEV_APPROVER_CLIENT_SECRET: z.string().min(16).default(DEV_APPROVER_SECRET),
     /** Comma-separated redirect URIs for the dev public client (authorization code + PKCE). */
     DEV_WEB_REDIRECT_URIS: z.string().default('http://localhost:3001/callback'),
+    /**
+     * Rate limit per token owner (client + user) on POST /mcp and the REST cart and order routes:
+     * at most RATE_LIMIT_MAX requests in each fixed window of RATE_LIMIT_WINDOW_SECONDS.
+     */
+    RATE_LIMIT_MAX: z.coerce.number().int().min(1).max(1_000_000).default(300),
+    RATE_LIMIT_WINDOW_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
   })
   .refine((e) => e.NODE_ENV !== 'production' || e.AUTH_MODE === 'external', {
     path: ['AUTH_MODE'],
