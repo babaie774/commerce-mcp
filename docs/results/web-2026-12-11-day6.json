@@ -1,0 +1,31 @@
+{
+  "date": "2026-12-11",
+  "what": "Day 6: demo store (web/) and GET /api/orders/pending, measured on one Linux VM with API, web, Postgres 16 and Redis 7 on the same machine",
+  "tests": {
+    "api": { "passed": 120, "total": 120 },
+    "web": { "passed": 31, "total": 31 },
+    "api_coverage": { "lines": 93.81, "statements": 91.83, "branches": 80.91, "functions": 95.32 }
+  },
+  "smoke_test": { "checks_passed": 9, "checks_total": 9, "script": "web/scripts/smoke.mjs" },
+  "latency": {
+    "web_chat_buy_mock_model": {
+      "request": "POST /api/chat 'Buy two sapphire pendants under $2,000' (agent loop + 4 MCP calls, token cached)",
+      "n": 30,
+      "p50_ms": 50.9,
+      "p95_ms": 98.0
+    },
+    "api_orders_pending": {
+      "request": "GET /api/orders/pending?limit=20 with 20 orders returned (2 queries)",
+      "n": 100,
+      "p50_ms": 2.5,
+      "p95_ms": 4.1
+    },
+    "web_approvals_page": {
+      "request": "GET /approvals (server render, approver token cached)",
+      "n": 30,
+      "p50_ms": 14.9,
+      "p95_ms": 22.8
+    }
+  },
+  "evals_rerun": { "search": "30/30", "agent_mock": "10/10, task p50 42.4 ms, p95 76.4 ms" }
+}

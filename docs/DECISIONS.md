@@ -167,3 +167,37 @@ Short records of the important choices: what, why, and what we gave up.
 - **What:** every run records the characters sent to the model (system + tool schemas + messages) and the provider's token counts. Cost = tokens × prices from `LLM_PRICE_INPUT_PER_MTOK` / `LLM_PRICE_OUTPUT_PER_MTOK`; with no prices, cost is `null` ("unknown").
 - **Why:** prices change often and a hard-coded table goes stale silently. Characters are provider-independent and showed the main cost driver: the 7.5k-character tool schemas + system prompt are sent again on every step.
 - **Trade-off:** characters are not tokens; real token counts need a real provider run.
+
+## 28. The approver's inbox is a REST endpoint with the approve scope (Day 6)
+
+- **What:** `GET /api/orders/pending` lists orders waiting for a human, oldest first, with their locked lines and total. It needs `orders:approve` on the `/api` audience, the same as approve and reject. Before reading, it marks expired orders (same lazy expiry as decision 19), and it loads a page in two queries (orders, then all their lines with `order_id = ANY($1)`).
+- **Why:** whoever can see the queue is whoever can decide it, so one scope is enough. `orders:read` is not enough on purpose: the list shows every customer's order, not one order the caller already knows the id of.
+- **Alternative:** an MCP tool, or `GET /api/orders?status=pending_approval` with a filter. A tool would show the queue to agents; a general filter would need rules for every status and scope.
+- **Trade-off:** `LIMIT` only, no cursor. A store with more than 50 orders waiting has a bigger problem than paging.
+
+## 29. The demo store runs everything on its server
+
+- **What:** pages are server components and the browser only calls the store's own JSON route handlers. The store holds two OAuth clients: `demo-agent` (token for `/mcp`, used by the chat) and `demo-approver` (token for `/api` with `orders:approve`, used by the approvals page). Tokens are cached until 30 s before they expire, shared by parallel requests, and fetched again once after a 401.
+- **Why:** no API key, client secret or access token in the browser bundle. The agent and the approver stay two different clients, so the trust line from decision 22 is the same in the browser demo as in the terminal demo.
+- **Alternative:** authorization code + PKCE in the browser with the public `demo-web` client. That is the right design for a real staff login, but it needs a login page and session handling that would hide the point of the demo.
+- **Trade-off:** the demo has no staff login, so anyone who can open `/approvals` can approve. Written in the README as a demo-only shortcut and the next step on the roadmap.
+
+## 30. The chat reuses the agent loop from `src/agent`, built with webpack
+
+- **What:** `web/src/lib/chat.ts` imports `runAgent` and `providerFromEnv` from `../src/agent`. The browser sends only `{ message, history }` (text turns, max 12, validated); tool results never come from the browser. The tool executor gets its own token and connects to `${API_URL}/mcp` directly instead of using the SDK's OAuth discovery.
+- **Why:** one agent loop means the CLI, the eval and the store behave the same, and the store adds no second copy to keep in sync. Direct token instead of discovery because in Docker the store reaches the API at `http://api:3000`, while the token audience must be the API's public URL (`http://localhost:3000/mcp`). Discovery would compare those and fail.
+- **Gotcha found:** Turbopack (the Next.js 16 default) does not resolve `./llm/types.js` to `types.ts`, which NodeNext code needs. Fixed with `next build --webpack` and `resolve.extensionAlias`. In Docker, `/app/node_modules` links to `web/node_modules` so the shared code's type imports resolve.
+- **Trade-off:** the web image is built from the repo root (it needs `src/agent`), and the web build is slower than with Turbopack.
+
+## 31. Idempotency keys come from the click, not the server
+
+- **What:** each "Add to cart" and "Check out" click makes one key in the browser (`web-<uuid>`). The route handler validates it and derives the API keys from it (`<key>:cart`, `<key>:add`).
+- **Why:** a retried request (double click, flaky network) carries the same key, so the cart and the order are written once, like the agent's retries (decision 26). A key made on the server per request would be new on every retry and protect nothing.
+- **Trade-off:** a client can choose its own key, so keys must stay scoped and validated (8-100 safe characters, checked on both sides).
+
+## 32. A basic CSRF guard on the store's JSON routes
+
+- **What:** every POST/PATCH route handler refuses a body that is not `application/json`, and refuses a request whose `Origin` header is a different host (403). The cart cookie is httpOnly and `SameSite=Lax`.
+- **Why:** the approvals handler acts with the approver's token, so a cross-site form post must not reach it. Plain HTML forms cannot send JSON without a CORS preflight, which the store never allows.
+- **Alternative:** Next.js Server Actions (they check the origin for you), or CSRF tokens. Route handlers kept the logic as plain functions that are easy to unit test.
+- **Trade-off:** this is a demo guard, not a login. It stops other sites, not people who can open the store.

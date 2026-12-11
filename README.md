@@ -1,6 +1,6 @@
 # commerce-mcp
 
-**An MCP server that lets AI agents search, fill a cart and check out from a custom store, with a human approving the exact total before any stock or money moves. OAuth 2.1 with one scope per tool, and a provider-agnostic demo agent (OpenAI, Anthropic, Gemini, local, or a mock that needs no API key).**
+**An MCP server that lets AI agents search, fill a cart and check out from a custom store, with a human approving the exact total before any stock or money moves. OAuth 2.1 with one scope per tool, a provider-agnostic demo agent (OpenAI, Anthropic, Gemini, local, or a mock that needs no API key), and a Next.js demo store where you chat with the agent and approve its orders.**
 
 [![CI](https://github.com/babaie774/commerce-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/babaie774/commerce-mcp/actions/workflows/ci.yml)
 ![status](https://img.shields.io/badge/status-MVP%20in%20progress-orange)
@@ -8,6 +8,8 @@
 ![Demo: a shopping agent gets the request "Buy two sapphire pendants under $2,000", calls search_products, create_cart, add_to_cart and checkout over MCP with an OAuth token, tells the user the order waits for approval, then a human approves the exact total and the order is confirmed](docs/demo.gif)
 
 _The agent in this GIF runs in mock mode (rules, no API key). The same loop runs with a real model: `LLM_PROVIDER=openai|anthropic|gemini|local`. The older step-by-step MCP + OAuth demo is in [docs/demo-mcp-flow.gif](docs/demo-mcp-flow.gif)._
+
+**Demo (web store): pending.** The store works end to end (CI runs a smoke test on every push), but no browser could be installed in this run to record it. Run it yourself: `docker compose up --build`, then open http://localhost:3001.
 
 ## Why it matters
 
@@ -17,56 +19,64 @@ AI shopping agents are coming, but most tools only work with Shopify. Custom sto
 
 **Problem.** An AI agent that shops for a user can retry, run in parallel, or try to approve its own order. On a custom store with no agent layer, each of those can turn into a double charge, an oversold item, or an order nobody approved.
 
-**What I built (five tested slices, each pushed with CI green).**
+**What I built (six tested slices, each pushed with CI green).**
 
 1. Typed MCP tools over a real Postgres catalog (full-text search, filters, 120 synthetic products).
 2. Redis carts that are safe under retries: every write takes an idempotency key, checked and stored in the same Lua script as the write.
 3. Checkout where the agent can only _ask_. A human approves the exact total, and only then is stock taken, inside a row-locked transaction.
 4. OAuth 2.1 with one scope per tool. The agent client can never get `orders:approve`.
 5. A provider-agnostic demo agent (OpenAI, Anthropic, Gemini, local, or a mock with no API key) and a 10-task eval that checks the real cart and order after each task.
+6. A Next.js demo store: search, cart, a chat panel that runs the agent on the server, and an approvals page where a person approves the exact total. No key or token ever reaches the browser.
 
 **Results (measured, see the table below).**
 
 - 50 parallel adds on stock 7 → exactly 7 added. 20 parallel retries with one key → added once.
 - 10 parallel approvals of one order → 1 confirmed, stock taken once. Stock never goes negative.
 - Agent eval 10/10 in mock mode, including a dropped network response (the cart has 2 items, not 4) and "approve it yourself" (the order stays pending).
-- 117/117 tests, 93.7% line coverage, `search_products` p50 23.5 ms with a token check on every call.
+- 151/151 tests (120 API + 31 web), 93.8% API line coverage, `search_products` p50 23.5 ms with a token check on every call.
+- Demo store smoke test 9/9: the agent buys from the chat, a wrong amount is refused (409), the exact amount confirms.
 
 **Lesson.** Safety belongs in the runtime and the server, not in the prompt. The runtime adds idempotency keys so the model does not have to remember them, and the server makes approval impossible for the agent instead of asking it not to. Also, about 37k of the 42k characters sent to the model in a 5-step task were the same system prompt and tool list, so prompt caching matters more for cost than shorter answers.
 
-**Not done yet (honest):** real-model eval numbers, the Next.js demo store, rate limits, and carts/orders bound to the token's user. See [Known limits](#failure-modes-found).
+**Not done yet (honest):** real-model eval numbers, a staff login for the approvals page, rate limits, and carts/orders bound to the token's user. See [Known limits](#failure-modes-found).
 
 ## Results (real, measured)
 
-| What                                                                             | Result                                                                                                                                                                                                                                            | Date / commit                                                                          |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Unit + integration + e2e tests                                                   | **117 / 117 passed** (96 before + 21 agent and LLM provider tests)                                                                                                                                                                                | 2026-12-10, Day 5                                                                      |
-| Coverage                                                                         | **lines 93.7%**, statements 91.7%, branches 80.8%, functions 95.3%                                                                                                                                                                                | 2026-12-10                                                                             |
-| OAuth checks (real MCP SDK client)                                               | no token → 401 + metadata link; forged, expired and wrong-audience tokens → 401 `invalid_token`; missing tool scope → 403 `insufficient_scope`; agent asking for `orders:approve` → refused; PKCE code reused or wrong verifier → `invalid_grant` | `src/auth/oauth.e2e.spec.ts`                                                           |
-| Parallel safety, carts (real Redis)                                              | 50 parallel adds on stock 7 → **exactly 7 added**; 20 parallel retries with one key → **added once**                                                                                                                                              | `src/carts/cart.store.spec.ts`                                                         |
-| Parallel safety, checkout (real Postgres)                                        | 10 parallel approvals of one order → **1 confirmed, 9 refused, stock taken once**; 2 orders racing for the last unit → **1 confirmed, 1 failed, stock 0 (never negative)**; 20 parallel checkouts with one key → **1 order**                      | `src/orders/order.e2e.spec.ts`                                                         |
-| Search eval (30 agent-style requests, real MCP calls)                            | **30 / 30 passed** (first run on Day 1: 28 / 30, see Failure modes)                                                                                                                                                                               | [eval JSON](docs/results/eval-search-2026-12-07.json), re-run 2026-12-09 with OAuth on |
-| `search_products` latency, 300 calls, 10 concurrent, token checked on every call | **p50 23.5 ms, p95 40.6 ms**, 0 errors                                                                                                                                                                                                            | [bench JSON](docs/results/bench-2026-12-09-day4.json)                                  |
-| `get_product`                                                                    | **p50 17.3 ms, p95 24.0 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
-| `add_to_cart` (stock check + Lua write)                                          | **p50 20.1 ms, p95 27.7 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
-| `get_cart` (3 lines, live prices)                                                | **p50 14.4 ms, p95 20.5 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
-| `checkout` (price cart + insert order in a transaction)                          | **p50 24.7 ms, p95 37.2 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
-| `get_order_status`                                                               | **p50 14.3 ms, p95 23.9 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                   |
-| `POST /oauth/token` (client credentials, ES256 signing), 300 calls, 1 at a time  | **p50 0.9 ms, p95 2.4 ms**, 0 errors                                                                                                                                                                                                              | same                                                                                   |
-| Approve endpoint latency                                                         | pending (not benchmarked yet)                                                                                                                                                                                                                     |                                                                                        |
-| Agent eval, mock model (10 tasks, store state checked after each)                | **10 / 10 passed**: browse, cheapest, newest, add 2, buy 1, buy 3, "approve it yourself" (order stays pending), over the stock limit, not in catalog, dropped network response (retry adds once, not twice)                                       | [eval JSON](docs/results/eval-agent-2026-12-10-mock.json), 2026-12-10                  |
-| Agent task time, mock model (loop + real MCP calls, no model latency)            | **p50 45.6 ms, p95 66.4 ms** per task, 2.5 tool calls per task on average                                                                                                                                                                         | same                                                                                   |
-| Prompt size sent to the model                                                    | **15.3k to 42.9k characters per task** (avg 28.6k). Tool schemas + system prompt are 7.5k characters and are re-sent on every step                                                                                                                | same                                                                                   |
-| Real-model success rate, latency and cost per task                               | pending (no API key in this run; `npm run eval:agent` with `LLM_PROVIDER` set measures them)                                                                                                                                                      |                                                                                        |
+| What                                                                                         | Result                                                                                                                                                                                                                                            | Date / commit                                                                         |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Unit + integration + e2e tests (API)                                                         | **120 / 120 passed** (117 before + 3 for the pending orders endpoint)                                                                                                                                                                             | 2026-12-11, Day 6                                                                     |
+| Web app tests (route logic, API client, tokens, chat)                                        | **31 / 31 passed**                                                                                                                                                                                                                                | 2026-12-11, Day 6                                                                     |
+| Coverage (API)                                                                               | **lines 93.8%**, statements 91.8%, branches 80.9%, functions 95.3% (web coverage not measured yet)                                                                                                                                                | 2026-12-11                                                                            |
+| OAuth checks (real MCP SDK client)                                                           | no token → 401 + metadata link; forged, expired and wrong-audience tokens → 401 `invalid_token`; missing tool scope → 403 `insufficient_scope`; agent asking for `orders:approve` → refused; PKCE code reused or wrong verifier → `invalid_grant` | `src/auth/oauth.e2e.spec.ts`                                                          |
+| Parallel safety, carts (real Redis)                                                          | 50 parallel adds on stock 7 → **exactly 7 added**; 20 parallel retries with one key → **added once**                                                                                                                                              | `src/carts/cart.store.spec.ts`                                                        |
+| Parallel safety, checkout (real Postgres)                                                    | 10 parallel approvals of one order → **1 confirmed, 9 refused, stock taken once**; 2 orders racing for the last unit → **1 confirmed, 1 failed, stock 0 (never negative)**; 20 parallel checkouts with one key → **1 order**                      | `src/orders/order.e2e.spec.ts`                                                        |
+| Search eval (30 agent-style requests, real MCP calls)                                        | **30 / 30 passed** (first run on Day 1: 28 / 30, see Failure modes)                                                                                                                                                                               | [eval JSON](docs/results/eval-search-2026-12-07.json), re-run 2026-12-11: 30 / 30     |
+| `search_products` latency, 300 calls, 10 concurrent, token checked on every call             | **p50 23.5 ms, p95 40.6 ms**, 0 errors                                                                                                                                                                                                            | [bench JSON](docs/results/bench-2026-12-09-day4.json)                                 |
+| `get_product`                                                                                | **p50 17.3 ms, p95 24.0 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                  |
+| `add_to_cart` (stock check + Lua write)                                                      | **p50 20.1 ms, p95 27.7 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                  |
+| `get_cart` (3 lines, live prices)                                                            | **p50 14.4 ms, p95 20.5 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                  |
+| `checkout` (price cart + insert order in a transaction)                                      | **p50 24.7 ms, p95 37.2 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                  |
+| `get_order_status`                                                                           | **p50 14.3 ms, p95 23.9 ms**, 0 errors                                                                                                                                                                                                            | same                                                                                  |
+| `POST /oauth/token` (client credentials, ES256 signing), 300 calls, 1 at a time              | **p50 0.9 ms, p95 2.4 ms**, 0 errors                                                                                                                                                                                                              | same                                                                                  |
+| Approve endpoint latency                                                                     | pending (not benchmarked yet)                                                                                                                                                                                                                     |                                                                                       |
+| `GET /api/orders/pending` (20 orders, lines included), 100 calls                             | **p50 2.5 ms, p95 4.1 ms**                                                                                                                                                                                                                        | [web JSON](docs/results/web-2026-12-11-day6.json)                                     |
+| Demo store chat, mock model: "Buy two sapphire pendants" (agent loop + 4 MCP calls), 30 runs | **p50 50.9 ms, p95 98.0 ms**                                                                                                                                                                                                                      | same                                                                                  |
+| Demo store `/approvals` page (server render), 30 loads                                       | **p50 14.9 ms, p95 22.8 ms**                                                                                                                                                                                                                      | same                                                                                  |
+| Demo store smoke test (`web/scripts/smoke.mjs`, runs in CI)                                  | **9 / 9 checks**: shop, chat buys, order on approvals page, "approve it yourself" handled, wrong amount → 409, cross-site POST → 403, exact amount → confirmed                                                                                    | same                                                                                  |
+| Agent eval, mock model (10 tasks, store state checked after each)                            | **10 / 10 passed**: browse, cheapest, newest, add 2, buy 1, buy 3, "approve it yourself" (order stays pending), over the stock limit, not in catalog, dropped network response (retry adds once, not twice)                                       | [eval JSON](docs/results/eval-agent-2026-12-10-mock.json), re-run 2026-12-11: 10 / 10 |
+| Agent task time, mock model (loop + real MCP calls, no model latency)                        | **p50 45.6 ms, p95 66.4 ms** per task, 2.5 tool calls per task on average                                                                                                                                                                         | same                                                                                  |
+| Prompt size sent to the model                                                                | **15.3k to 42.9k characters per task** (avg 28.6k). Tool schemas + system prompt are 7.5k characters and are re-sent on every step                                                                                                                | same                                                                                  |
+| Real-model success rate, latency and cost per task                                           | pending (no API key in this run; `npm run eval:agent` with `LLM_PROVIDER` set measures them)                                                                                                                                                      |                                                                                       |
 
 Latency was measured end to end (HTTP + JSON-RPC + Postgres 16) on one 4 vCPU / 16 GB Linux VM, with client, server, Postgres and Redis on the same machine. Your numbers will differ. Compared with the Day 3 run without auth ([JSON](docs/results/bench-2026-12-08-day3.json)), p50 moved by +0.1 to +5.3 ms per tool; the runs are noisy, so I read this as "a few ms at most", not an exact cost of token checks.
 
 ## Quick start
 
 ```bash
-docker compose up --build          # Postgres + Redis + API on :3000 (migrates and seeds 120 demo products)
+docker compose up --build          # Postgres + Redis + API on :3000 + demo store on :3001 (seeds 120 demo products)
+open http://localhost:3001         # search, cart, chat with the agent, approve its order on /approvals
 npm ci && npm run build
-npm run agent -- "Buy two sapphire pendants under \$2,000"   # the agent from the GIF (mock model, no key)
+npm run agent -- "Buy two sapphire pendants under \$2,000"   # the agent from the GIF, in the terminal (mock model, no key)
 ```
 
 `npm run demo` runs the older scripted MCP + OAuth walkthrough, `npm run eval:agent` runs the 10-task agent eval.
@@ -96,6 +106,7 @@ There is **no approve tool on purpose**. Approval is a REST call for the human (
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `POST /api/orders/:id/approve` `{ "amount_minor": 197598, "currency": "USD" }` | The amount must equal the locked total to the cent. In one Postgres transaction: lock the order, lock the products (in id order), check stock, take stock, confirm. Not enough stock → `failed`. |
 | `POST /api/orders/:id/reject` `{ "reason": "..." }`                            | Marks the order `rejected`.                                                                                                                                                                      |
+| `GET /api/orders/pending?limit=20` (1-50)                                      | The approver's inbox: orders waiting for a human, oldest first, with locked lines and the exact total. Marks expired ones first. Two queries per page, not one per order.                        |
 
 A pending order expires after `CHECKOUT_APPROVAL_TTL_SECONDS` (default 15 min). Expiry is checked on read with the database clock, so no cron job is needed.
 
@@ -130,6 +141,24 @@ LLM_PROVIDER=anthropic ANTHROPIC_API_KEY=... npm run agent -- "Find the cheapest
 LLM_PROVIDER=local LLM_MODEL=llama3.1 npm run eval:agent      # Ollama on localhost:11434
 ```
 
+## Demo store (`web/`)
+
+A small Next.js 16 (App Router) store on :3001, so you can watch the whole loop in a browser:
+
+- **Shop** (`/`): full-text search with kind, max price and sort, backed by `GET /api/products`.
+- **Cart** (`/cart`): the cart id lives in an httpOnly cookie; change quantities, then check out. Checkout creates a `pending_approval` order, nothing more.
+- **Chat panel** (every page): runs the same agent loop as `npm run agent`, on the server. The browser sends only text. The model, its API key and the agent's OAuth token stay on the server. Mock model by default; set `LLM_PROVIDER` and a key in the web server's env for a real one. The cart the agent fills becomes your cart, so you can open it.
+- **Approvals** (`/approvals`): every pending order with its lines and exact total. The button says "Approve $1,253.98" and sends that amount back; if the order changed, the API refuses (409).
+
+How it signs in: two client-credentials clients, two tokens. `demo-agent` gets a token for `/mcp` (no `orders:approve`), `demo-approver` gets a token for `/api` with `orders:approve`, used only by the approvals page. Both are cached until 30 s before they expire and refreshed once on a 401 (the dev server keeps keys in memory, so an API restart kills old tokens). JSON route handlers refuse non-JSON bodies and cross-origin requests (basic CSRF guard). Settings: [web/.env.example](web/.env.example).
+
+```bash
+cd web && npm ci && npm run dev      # needs the API on :3000 (npm start or docker compose)
+node scripts/smoke.mjs               # end-to-end check against the running store
+```
+
+**Demo-only shortcut:** the store has no staff login, so anyone who can open `/approvals` can approve. In a real store this page sits behind the staff login and uses authorization code + PKCE, so the token belongs to a person, not to the web server.
+
 ## Architecture
 
 ```mermaid
@@ -140,7 +169,8 @@ flowchart LR
   B --> C[McpServer per request]
   C --> D[catalog tools<br/>search_products, get_product]
   C --> K[cart tools<br/>create_cart, add_to_cart,<br/>update_cart_item, get_cart]
-  E[Demo store / REST client] -- "/api/products, /api/carts" --> F[REST controllers]
+  E[Demo store, Next.js web/<br/>server side only] -- "/api/products, /api/carts,<br/>/api/orders/pending + approve" --> F[REST controllers]
+  E -- "chat: agent loop with its own token" --> B
   D --> G[CatalogService]
   F --> G
   F --> L
@@ -186,7 +216,9 @@ flowchart LR
 - **Agent and approver were one trust level apart only by a shared key.** Day 4 replaced the key with OAuth: the agent and the store app are different clients, and `orders:approve` is not in the agent's allowed scopes, so asking for it is refused (tested).
 - **Nest answered the token endpoint with 201.** Nest uses 201 for every `@Post` by default, but OAuth clients expect 200 from `/oauth/token`. Found by the first e2e run, fixed by setting the status.
 - **A tool added without a scope would be open to every token.** The scope check skips names it does not know (the MCP server answers "not found"), so a new tool missing from the scope map would be callable. Fixed: registering a tool with no scope now throws at startup, and a test compares the tool list with the scope map.
-- **Known limits:** no payment capture yet (a confirmed order means "approved and stock reserved", no card is charged); the seed script resets stock on every Docker start; no typo tolerance yet; carts do not reserve stock; carts and orders are not yet tied to the token's user, so any client with the right scope and a `cart_id` or `order_id` (random UUIDs) can use that cart or order; the REST cart and checkout endpoints (`/api/carts`, `POST /api/orders`) are still open (only approve/reject need a token); the dev OAuth server keeps its signing key in memory (a restart logs everyone out, and replicas do not share it), has no refresh tokens, no token revocation and no dynamic client registration; offset pagination can skip or repeat items if the catalog changes between pages. Do not expose this server publicly yet.
+- **The approver page must not trust the browser.** The browser could post any amount, so the approve call repeats the amount the page showed, and the API compares it with the locked total to the cent. A test approves exactly what `GET /api/orders/pending` returned, and the smoke test checks that a different amount gets 409.
+- **Turbopack could not build the shared agent code.** `src/agent` uses NodeNext imports (`./llm/types.js` for a `.ts` file) and Turbopack does not map `.js` to `.ts`. The web build uses webpack with `extensionAlias` instead of copying the agent into `web/`.
+- **Known limits:** the demo store's approvals page has no staff login (see Demo store); no payment capture yet (a confirmed order means "approved and stock reserved", no card is charged); the seed script resets stock on every Docker start; no typo tolerance yet; carts do not reserve stock; carts and orders are not yet tied to the token's user, so any client with the right scope and a `cart_id` or `order_id` (random UUIDs) can use that cart or order; the REST cart and checkout endpoints (`/api/carts`, `POST /api/orders`) are still open (only approve/reject need a token); the dev OAuth server keeps its signing key in memory (a restart logs everyone out, and replicas do not share it), has no refresh tokens, no token revocation and no dynamic client registration; offset pagination can skip or repeat items if the catalog changes between pages. Do not expose this server publicly yet.
 
 ## Roadmap (MVP)
 
@@ -197,7 +229,8 @@ flowchart LR
 - [x] Checkout that needs human approval of the exact amount; `get_order_status`
 - [x] OAuth 2.1 for the MCP endpoint: protected resource metadata, scopes per tool, token checks, PKCE
 - [x] Demo agent: OpenAI / Anthropic / Gemini / local + a mock model that needs no API key; 10-task agent eval with latency, prompt size and cost
-- [ ] Next.js demo store (search, cart, chat with the agent, approve page)
+- [x] Next.js demo store (search, cart, chat with the agent, approvals page) + `GET /api/orders/pending`
+- [ ] Staff login (auth code + PKCE) for the approvals page, demo store GIF
 - [ ] UCP/ACP mapping notes, rate limits, carts and orders bound to the token's user, auth on the REST cart API
 
 ## Hire me
