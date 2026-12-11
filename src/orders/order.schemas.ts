@@ -35,6 +35,12 @@ export const RejectInput = z.object({
 });
 export type RejectInput = z.infer<typeof RejectInput>;
 
+/** Query of GET /api/orders/pending (approver only). */
+export const ListPendingInput = z.object({
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
+export type ListPendingInput = z.infer<typeof ListPendingInput>;
+
 const money = z.object({
   amount_minor: z.number().int().describe('Amount in minor units (cents).'),
   currency: z.string(),

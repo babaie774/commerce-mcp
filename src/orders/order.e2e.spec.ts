@@ -313,4 +313,91 @@ describe('Checkout with human approval (real MCP client, Postgres, Redis)', () =
     expect(ghost.statusCode).toBe(404);
     expect((await approve(id, { amount_minor: -5, currency: 'USD' })).statusCode).toBe(400);
   });
+  describe('GET /api/orders/pending (the approver inbox)', () => {
+    const pending = (headers: Record<string, string> = approver, query = '') =>
+      h.app.inject({ method: 'GET', url: `/api/orders/pending${query}`, headers });
+
+    it('needs an orders:approve token for the /api audience', async () => {
+      const none = await pending({});
+      expect(none.statusCode).toBe(401);
+      expect(none.headers['www-authenticate']).toContain('oauth-protected-resource/api');
+      const agentApi = await h.token({ clientId: 'demo-agent', resource: 'api' });
+      const forbidden = await pending(bearer(agentApi));
+      expect(forbidden.statusCode).toBe(403);
+      expect(forbidden.json().code).toBe('insufficient_scope');
+      // demo-approver also has orders:read, but reading the queue needs orders:approve.
+      const readOnly = await h.token({
+        clientId: 'demo-approver',
+        resource: 'api',
+        scope: 'orders:read',
+      });
+      expect((await pending(bearer(readOnly))).statusCode).toBe(403);
+      const wrongAud = await h.token({ clientId: 'demo-approver', resource: 'mcp' });
+      expect((await pending(bearer(wrongAud))).statusCode).toBe(401);
+      expect((await pending()).statusCode).toBe(200);
+    });
+
+    it('lists only pending orders, oldest first, with locked lines and the exact total', async () => {
+      // Start from an empty queue: earlier tests leave pending orders behind.
+      await ds.query(
+        `UPDATE orders SET status = 'expired', decided_at = now() WHERE status = 'pending_approval'`,
+      );
+      expect((await pending()).json()).toEqual({ orders: [], count: 0 });
+
+      const first = (await checkout(await cartWith([a, 2], [b, 1]))).data;
+      const second = (await checkout(await cartWith([b, 1]))).data;
+      const decided = (await checkout(await cartWith([a, 1]))).data;
+      await h.app.inject({
+        method: 'POST',
+        url: `/api/orders/${decided.order_id}/reject`,
+        payload: {},
+        headers: approver,
+      });
+      // Lazy expiry: an order past its deadline leaves the queue and is marked expired.
+      const late = (await checkout(await cartWith([b, 2]))).data;
+      await ds.query(
+        `UPDATE orders SET approval_expires_at = now() - interval '1 second' WHERE id = $1`,
+        [late.order_id],
+      );
+
+      const res = await pending();
+      expect(res.statusCode).toBe(200);
+      const body = res.json() as { orders: OrderView[]; count: number };
+      expect(body.count).toBe(2);
+      expect(body.orders.map((o) => o.order_id)).toEqual([first.order_id, second.order_id]);
+      const [o] = body.orders;
+      expect(o.status).toBe('pending_approval');
+      expect(o.total.amount_minor).toBe(a.price_minor * 2 + b.price_minor);
+      expect(o.items.map((i) => [i.sku, i.quantity]).sort()).toEqual(
+        [
+          [a.sku, 2],
+          [b.sku, 1],
+        ].sort(),
+      );
+      const [{ status }] = (await ds.query('SELECT status FROM orders WHERE id = $1', [
+        late.order_id,
+      ])) as Array<{ status: string }>;
+      expect(status).toBe('expired');
+
+      // What the human sees is exactly what approve accepts; then the order leaves the queue.
+      const ok = await approve(o.order_id, {
+        amount_minor: o.total.amount_minor,
+        currency: o.total.currency,
+      });
+      expect(ok.json().status).toBe('confirmed');
+      expect((await pending()).json().orders.map((x: OrderView) => x.order_id)).toEqual([
+        second.order_id,
+      ]);
+      expect((await pending(approver, '?limit=1')).json().count).toBe(1);
+      await setStock(a, a.stock_qty);
+      await setStock(b, b.stock_qty);
+    });
+
+    it('validates limit', async () => {
+      for (const q of ['?limit=0', '?limit=51', '?limit=abc', '?limit=2.5']) {
+        expect((await pending(approver, q)).statusCode, q).toBe(400);
+      }
+      expect((await pending(approver, '?limit=50')).statusCode).toBe(200);
+    });
+  });
 });

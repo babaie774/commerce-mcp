@@ -11,13 +11,20 @@ import {
   NotFoundException,
   Param,
   Post,
+  Query,
   UnprocessableEntityException,
   UseGuards,
 } from '@nestjs/common';
 import { z } from 'zod';
 import { RequireScope, ScopeGuard } from '../auth/scope.guard.js';
 import { SCOPES } from '../auth/scopes.js';
-import { ApproveInput, CheckoutInput, GetOrderStatusInput, RejectInput } from './order.schemas.js';
+import {
+  ApproveInput,
+  CheckoutInput,
+  GetOrderStatusInput,
+  ListPendingInput,
+  RejectInput,
+} from './order.schemas.js';
 import { OrderError, OrderService } from './order.service.js';
 
 /**
@@ -40,6 +47,19 @@ export class OrdersController {
         parse(CheckoutInput, { ...body, idempotency_key: key ?? body?.idempotency_key }),
       ),
     );
+  }
+
+  /**
+   * The approver's inbox: orders waiting for a human, with the exact locked total.
+   * Same scope as approve: whoever can see the queue is whoever can decide it.
+   * Declared before :orderId; Fastify also prefers static paths over parameters.
+   */
+  @Get('pending')
+  @UseGuards(ScopeGuard)
+  @RequireScope(SCOPES.ordersApprove)
+  async pending(@Query() query: Record<string, unknown>) {
+    const orders = await this.orders.listPending(parse(ListPendingInput, query ?? {}));
+    return { orders, count: orders.length };
   }
 
   @Get(':orderId')

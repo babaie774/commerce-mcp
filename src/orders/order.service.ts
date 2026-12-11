@@ -11,6 +11,7 @@ import {
   GetOrderStatusInput,
   OrderStatus,
   OrderView,
+  ListPendingInput,
   RejectInput,
 } from './order.schemas.js';
 
@@ -175,6 +176,34 @@ export class OrderService {
     return this.view(input.order_id, false);
   }
 
+  /**
+   * Orders waiting for a human, oldest first (the one closest to expiring on top).
+   * Expired ones are marked first, so the approver never sees an order they can no longer approve.
+   * Two queries for the whole page (orders, then all their lines), not one per order.
+   */
+  async listPending(input: ListPendingInput): Promise<OrderView[]> {
+    await this.ds.query(
+      `UPDATE orders SET status = 'expired', decided_at = now()
+        WHERE status = 'pending_approval' AND approval_expires_at <= now()`,
+    );
+    const rows = (await this.ds.query(
+      `SELECT ${ORDER_COLS} FROM orders
+        WHERE status = 'pending_approval'
+        ORDER BY created_at, id
+        LIMIT $1`,
+      [input.limit],
+    )) as OrderRow[];
+    if (rows.length === 0) return [];
+    const items = (await this.ds.query(
+      `SELECT order_id, product_id, sku, name, quantity, unit_price_minor
+         FROM order_items WHERE order_id = ANY($1::uuid[]) ORDER BY sku`,
+      [rows.map((r) => r.id)],
+    )) as Array<ItemRow & { order_id: string }>;
+    const byOrder = new Map<string, ItemRow[]>();
+    for (const i of items) byOrder.set(i.order_id, [...(byOrder.get(i.order_id) ?? []), i]);
+    return rows.map((o) => toView(o, byOrder.get(o.id) ?? [], false));
+  }
+
   async approve(input: ApproveInput): Promise<OrderView> {
     let cartId = '';
     await this.decide(input.order_id, async (qr, order) => {
@@ -307,33 +336,37 @@ export class OrderService {
          FROM order_items WHERE order_id = $1 ORDER BY sku`,
       [orderId],
     )) as ItemRow[];
-    const money = (minor: number) => ({
-      amount_minor: minor,
-      currency: o.currency,
-      display: formatMoney(minor, o.currency),
-    });
-    const total = money(o.total_minor);
-    return {
-      order_id: o.id,
-      cart_id: o.cart_id,
-      status: o.status,
-      items: items.map((i) => ({
-        product_id: i.product_id,
-        sku: i.sku,
-        name: i.name,
-        quantity: i.quantity,
-        unit_price: money(i.unit_price_minor),
-        line_total: money(i.unit_price_minor * i.quantity),
-      })),
-      total,
-      approval_expires_at: o.approval_expires_at.toISOString(),
-      decided_at: o.decided_at?.toISOString() ?? null,
-      failure_reason: o.failure_reason,
-      created_at: o.created_at.toISOString(),
-      next_step: nextStep(o, total.display),
-      idempotent_replay: replay,
-    };
+    return toView(o, items, replay);
   }
+}
+
+function toView(o: OrderRow, items: ItemRow[], replay: boolean): OrderView {
+  const money = (minor: number) => ({
+    amount_minor: minor,
+    currency: o.currency,
+    display: formatMoney(minor, o.currency),
+  });
+  const total = money(o.total_minor);
+  return {
+    order_id: o.id,
+    cart_id: o.cart_id,
+    status: o.status,
+    items: items.map((i) => ({
+      product_id: i.product_id,
+      sku: i.sku,
+      name: i.name,
+      quantity: i.quantity,
+      unit_price: money(i.unit_price_minor),
+      line_total: money(i.unit_price_minor * i.quantity),
+    })),
+    total,
+    approval_expires_at: o.approval_expires_at.toISOString(),
+    decided_at: o.decided_at?.toISOString() ?? null,
+    failure_reason: o.failure_reason,
+    created_at: o.created_at.toISOString(),
+    next_step: nextStep(o, total.display),
+    idempotent_replay: replay,
+  };
 }
 
 function nextStep(o: OrderRow, total: string): string {
