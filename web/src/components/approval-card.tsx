@@ -6,6 +6,8 @@ import { timeLeft } from '@/lib/format';
 import type { Order } from '@/lib/types';
 import { postJson } from './post-json';
 
+const RESULT_VISIBLE_MS = 2500;
+
 export function ApprovalCard({ order }: { order: Order }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -19,7 +21,9 @@ export function ApprovalCard({ order }: { order: Order }) {
     setBusy(false);
     if (res.ok) {
       setDone(res.data);
-      router.refresh();
+      // Refreshing at once removes this card from the queue before the person sees the
+      // result. Show "Confirmed" / "Rejected" first, then refresh the queue and the counts.
+      setTimeout(() => router.refresh(), RESULT_VISIBLE_MS);
     } else setError(res.message);
   }
 

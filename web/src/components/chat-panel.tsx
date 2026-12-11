@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ChatReply } from '@/lib/chat';
+import { scrollToEnd } from '@/lib/scroll';
 import { postJson } from './post-json';
 
 type Entry =
@@ -23,7 +24,9 @@ export function ChatPanel() {
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [entries, busy]);
+  useEffect(() => {
+    scrollToEnd(end.current);
+  }, [entries, busy]);
 
   async function send(message: string) {
     const msg = message.trim();
