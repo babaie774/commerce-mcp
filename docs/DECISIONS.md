@@ -201,3 +201,10 @@ Short records of the important choices: what, why, and what we gave up.
 - **Why:** the approvals handler acts with the approver's token, so a cross-site form post must not reach it. Plain HTML forms cannot send JSON without a CORS preflight, which the store never allows.
 - **Alternative:** Next.js Server Actions (they check the origin for you), or CSRF tokens. Route handlers kept the logic as plain functions that are easy to unit test.
 - **Trade-off:** this is a demo guard, not a login. It stops other sites, not people who can open the store.
+
+## 33. Record the demo store in a real browser, and keep the script
+
+- **What:** `tools/record-web-demo.mjs` drives the running store with puppeteer-core and Chrome (search, chat buys, approve the exact total), takes screenshots at each step and turns them into `docs/demo-store.gif` with ffmpeg (palette, 10 fps, about 200 KB).
+- **Why:** the first browser run found a crash that 151 green tests missed (the chat broke on the first message in Chrome 158). The script is the only check that renders React in a browser.
+- **Alternative:** Playwright with video recording. puppeteer-core was already a dev dependency for the terminal GIF, so no new tool.
+- **Trade-off:** it is not in CI yet (CI has no Chrome step), so it only runs when someone records the GIF. A browser e2e job in CI is the next step if the web app grows.
