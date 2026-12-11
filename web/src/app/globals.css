@@ -1,0 +1,43 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-ink: #16223a;
+  --color-ink-soft: #4a5872;
+  --color-mist: #e9edf2;
+  --color-line: #c9d1dc;
+  --color-gold: #a8842c;
+  --color-gold-soft: #f3ecd9;
+  --color-ok: #23704f;
+  --color-ok-soft: #e1f0e8;
+  --color-garnet: #8e2436;
+  --color-garnet-soft: #f6e3e6;
+  --font-sans:
+    ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
+}
+
+html {
+  background: var(--color-mist);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.money {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
