@@ -36,11 +36,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            web/package-lock.json
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
       - run: npm run test:cov
+      - name: Web (demo store) install, lint, typecheck, test, build
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
       - name: Search eval and agent eval (mock model) against the running server
         env:
           DATABASE_URL: postgres://commerce:commerce@localhost:5432/commerce_test
@@ -49,9 +60,21 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
           npm run eval
           npm run eval:agent
+      - name: Demo store smoke test (chat buys, human approves the exact total)
+        env:
+          DATABASE_URL: postgres://commerce:commerce@localhost:5432/commerce_test
+        run: |
+          # The API from the eval step may still be running; start it only if it is not.
+          curl -sf localhost:3000/health || (node dist/main.js &)
+          for i in $(seq 1 30); do curl -sf localhost:3000/health && break; sleep 1; done
+          cp -r web/.next/static web/.next/standalone/web/.next/static
+          PORT=3001 HOSTNAME=127.0.0.1 node web/.next/standalone/web/server.js &
+          for i in $(seq 1 30); do curl -sf -o /dev/null localhost:3001/ && break; sleep 1; done
+          node web/scripts/smoke.mjs http://localhost:3001
 
   docker:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t commerce-mcp:ci .
+      - run: docker build -f web/Dockerfile -t commerce-mcp-web:ci .

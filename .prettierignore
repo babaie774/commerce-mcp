@@ -2,3 +2,6 @@ dist
 coverage
 docs/results
 package-lock.json
+web/.next
+web/node_modules
+web/next-env.d.ts
