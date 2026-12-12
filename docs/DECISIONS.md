@@ -208,3 +208,39 @@ Short records of the important choices: what, why, and what we gave up.
 - **Why:** the first browser run found a crash that 151 green tests missed (the chat broke on the first message in Chrome 158). The script is the only check that renders React in a browser.
 - **Alternative:** Playwright with video recording. puppeteer-core was already a dev dependency for the terminal GIF, so no new tool.
 - **Trade-off:** it is not in CI yet (CI has no Chrome step), so it only runs when someone records the GIF. A browser e2e job in CI is the next step if the web app grows.
+
+## 34. Carts and orders belong to the token's `sub` (Day 7)
+
+- **What:** the `sub` of the access token is the owner. A cart stores it in `cart:{id}:meta` (field `owner`), and every cart Lua script checks it in the same step as the write. An order stores it in `orders.owner_sub` (new migration). Every MCP tool and REST route passes the owner down to the service.
+- **Why:** before Day 7, anyone with the right scope and a `cart_id` or `order_id` could use that cart or order. The ids are random UUIDs, but ids leak (logs, screenshots, a prompt injection that asks the agent to print them).
+- **Not found, not forbidden:** another user's cart or order gives the same answer as an id that does not exist (`cart_not_found`, `order_not_found`, HTTP 404). A 403 would tell a caller that the id is real.
+- **Owner = `sub`, not the client:** the same user can use a cart from the agent (MCP) and from the store app (REST). Two users of the same client do not share carts.
+- **Trade-off:** with client credentials, `sub` is the client id, so all tokens of `demo-agent` are one user. That is right for a server agent that shops for one account. A multi-user agent must get a token per user (authorization code), which is what the MCP spec expects. Carts made before Day 7 have no owner, so nobody can use them; they expire after `CART_TTL_SECONDS`.
+
+## 35. Idempotency keys per user
+
+- **What:** `create_cart` keys are stored under the owner (`idem:create_cart:<hash of sub>:<key>`). The checkout unique index is now `(owner_sub, idempotency_key)` instead of `idempotency_key` alone, and the replay lookup filters by owner.
+- **Why:** with global keys, user B could send user A's `cart_id` and key to checkout and get A's order back as a "replay". Also, two users who pick the same key (for example `retry-1`) blocked each other. Decisions 11 and 18 said this would wait for OAuth; OAuth is here now.
+- **Gotcha found:** after the new index, a race of 20 checkouts with one key could get the error of the "one pending order per cart" index instead of the key index. On both unique errors we now look for our key first and answer as a replay.
+
+## 36. The REST cart and order API uses the same tokens and scopes as the MCP tools
+
+- **What:** `/api/carts` (create, get, add, update) and `POST /api/orders`, `GET /api/orders/:id` need a bearer token for `PUBLIC_BASE_URL/api`, with the scope of the matching tool (`cart:read`, `cart:write`, `orders:write`, `orders:read`). One decorator, `@Protected(scope)`, adds the token check and the rate limit. The catalog stays public.
+- **Why:** an open REST cart API next to a protected MCP endpoint is a back door: the same carts and orders, with no token at all.
+- **Approver reads any order:** a token with `orders:approve` can read every order. The store app must show the exact total before a human approves it, and the approver is the store's back office, not a shopper.
+- **Trade-off:** the store app needs a token for every cart call. The demo store uses the agent's client for now (decision 38); a real store needs the PKCE sign-in (`demo-web`).
+
+## 37. Rate limit: fixed window in Redis, one key per owner and window
+
+- **What:** `POST /mcp` and the REST cart and order routes count requests per token owner (resource + client + `sub`) in a Redis key per window: `INCR` and `PEXPIREAT <end of window + 1 s>` in one `MULTI`. Over `RATE_LIMIT_MAX` (default 300 per 60 s) the answer is HTTP 429 with `Retry-After` (seconds to the end of the window). On `/mcp` the limit is checked after the token and before the scope check, so no tool code runs.
+- **Why fixed window:** it is two commands, one key and easy to test with a fake clock. It is correct under parallel calls (`INCR` is atomic; a test sends 50 parallel hits with limit 7 and exactly 7 pass) and shared by all replicas. A sliding window (sorted set or two weighted windows) needs a Lua script and more memory per caller, and the only gain is a smoother edge.
+- **Why not a Lua script:** the expiry is an absolute time (the end of the window), so setting it again on every request is safe, and a `MULTI` makes sure a key never lives without one.
+- **Why per owner, not per token string:** a client with client credentials can get a new token at any time. If the key were the token, a new token would reset the budget. A test checks that it does not.
+- **Trade-off:** a client can send up to 2 × the limit around the edge of a window (end of one window + start of the next). Only requests with a valid token are counted; there is no per-IP limit yet for `/oauth/token` or requests without a token. The window uses the app clock, so replicas with very different clocks can disagree a little about where a window starts.
+
+## 38. The demo store's cart calls use the agent's client, with an /api audience (Day 7)
+
+- **What:** the store's server gets a third token: client `demo-agent`, audience `PUBLIC_BASE_URL/api`, scopes `cart:read cart:write orders:read orders:write`. `StoreApi` sends it on every cart and checkout call; approver calls keep the approver token; catalog calls send none.
+- **Why:** after decision 36 the store's cart calls got 401. The chat fills a cart over MCP as `demo-agent`, and the cart page must open that cart, so the store must act as the same `sub`.
+- **Alternative:** PKCE sign-in for shoppers (`demo-web`), so each visitor has their own `sub`. Right for a real store, but it adds a login page and a session store to a demo whose point is the agent and the approval.
+- **Trade-off:** every visitor of the demo is one shopper and shares one rate-limit budget (300 calls a minute). The README says so. The agent client still can never get `orders:approve`, whatever the audience.

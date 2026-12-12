@@ -1,6 +1,6 @@
 {
   "name": "commerce-mcp",
-  "version": "0.5.0",
+  "version": "0.7.0",
   "description": "MCP server that lets AI agents search, compare and buy from custom (non-Shopify) stores, with human approval on checkout.",
   "license": "MIT",
   "private": true,
