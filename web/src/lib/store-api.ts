@@ -20,16 +20,30 @@ export interface SearchParams {
   sort?: string;
 }
 
+/** Who a call acts as. `undefined` = an open call (the catalog) with no token. */
+type Caller = 'shopper' | 'approver';
+
+export interface StoreTokens {
+  /**
+   * The demo shopper: the same OAuth client as the chat agent, with an /api audience. The API
+   * binds carts and orders to the token's subject, so the cart page and the agent see one cart.
+   */
+  shopper: TokenSource;
+  /** The store owner's back office: orders:approve, used only by the approvals page. */
+  approver: TokenSource;
+}
+
 /**
- * Server-side client of the commerce-mcp REST API. The catalog and cart calls are open;
- * the approver calls carry a token with orders:approve that only this server holds.
+ * Server-side client of the commerce-mcp REST API. Catalog calls are open. Cart and order
+ * calls carry the shopper's token; approver calls carry a token with orders:approve.
+ * Both tokens stay on this server.
  */
 export class StoreApi {
   private readonly fetch: FetchLike;
 
   constructor(
     private readonly baseUrl: string,
-    private readonly approverTokens: TokenSource,
+    private readonly tokens: StoreTokens,
     fetchImpl?: FetchLike,
   ) {
     this.fetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
@@ -45,11 +59,11 @@ export class StoreApi {
   }
 
   createCart(idempotencyKey: string): Promise<Cart> {
-    return this.request('POST', '/api/carts', { key: idempotencyKey });
+    return this.request('POST', '/api/carts', { key: idempotencyKey, as: 'shopper' });
   }
 
   getCart(cartId: string): Promise<Cart> {
-    return this.request('GET', `/api/carts/${enc(cartId)}`);
+    return this.request('GET', `/api/carts/${enc(cartId)}`, { as: 'shopper' });
   }
 
   addToCart(
@@ -60,23 +74,28 @@ export class StoreApi {
     return this.request('POST', `/api/carts/${enc(cartId)}/items`, {
       body: line,
       key: idempotencyKey,
+      as: 'shopper',
     });
   }
 
   updateCartItem(cartId: string, line: { product_id: string; quantity: number }): Promise<Cart> {
-    return this.request('PATCH', `/api/carts/${enc(cartId)}/items`, { body: line });
+    return this.request('PATCH', `/api/carts/${enc(cartId)}/items`, {
+      body: line,
+      as: 'shopper',
+    });
   }
 
   checkout(cartId: string, idempotencyKey: string): Promise<Order> {
     return this.request('POST', '/api/orders', {
       body: { cart_id: cartId },
       key: idempotencyKey,
+      as: 'shopper',
     });
   }
 
   async listPending(): Promise<Order[]> {
     const res = await this.request<{ orders: Order[] }>('GET', '/api/orders/pending?limit=50', {
-      approver: true,
+      as: 'approver',
     });
     return res.orders;
   }
@@ -84,27 +103,28 @@ export class StoreApi {
   approve(orderId: string, amount: { amount_minor: number; currency: string }): Promise<Order> {
     return this.request('POST', `/api/orders/${enc(orderId)}/approve`, {
       body: amount,
-      approver: true,
+      as: 'approver',
     });
   }
 
   reject(orderId: string, reason?: string): Promise<Order> {
     return this.request('POST', `/api/orders/${enc(orderId)}/reject`, {
       body: reason ? { reason } : {},
-      approver: true,
+      as: 'approver',
     });
   }
 
   private async request<T>(
     method: string,
     path: string,
-    opts: { body?: unknown; key?: string; approver?: boolean } = {},
+    opts: { body?: unknown; key?: string; as?: Caller } = {},
   ): Promise<T> {
+    const tokens = opts.as ? this.tokens[opts.as] : undefined;
     const send = async () => {
       const headers: Record<string, string> = { accept: 'application/json' };
       if (opts.body !== undefined) headers['content-type'] = 'application/json';
       if (opts.key) headers['idempotency-key'] = opts.key;
-      if (opts.approver) headers.authorization = `Bearer ${await this.approverTokens.get()}`;
+      if (tokens) headers.authorization = `Bearer ${await tokens.get()}`;
       return this.fetch(`${this.baseUrl}${path}`, {
         method,
         headers,
@@ -113,9 +133,9 @@ export class StoreApi {
       });
     };
     let res = await send();
-    if (res.status === 401 && opts.approver) {
+    if (res.status === 401 && tokens) {
       // The token may be stale (dev server restarted). Get a new one once.
-      this.approverTokens.invalidate();
+      tokens.invalidate();
       res = await send();
     }
     const text = await res.text();
